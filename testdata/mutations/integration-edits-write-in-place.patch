@@ -2,26 +2,35 @@ Breaks: a tool's config file is written straight to its destination, so a tool r
 Must fail: go test ./internal/integration -run '^TestEditsReplaceTheFileByRenaming$'
 
 diff --git a/internal/integration/integration.go b/internal/integration/integration.go
-index 9613fbb..ba44235 100644
 --- a/internal/integration/integration.go
 +++ b/internal/integration/integration.go
-@@ -147,17 +147,8 @@ func write(path string, content []byte) error {
+@@ -191,28 +191,7 @@
  	if err := os.MkdirAll(dir, 0o755); err != nil {
  		return fmt.Errorf("creating %s: %w", dir, err)
  	}
--	suffix := make([]byte, 6)
--	rand.Read(suffix)
--	temp := filepath.Join(dir, "."+filepath.Base(path)+".mnemo-tmp-"+hex.EncodeToString(suffix))
--	if err := os.WriteFile(temp, content, mode); err != nil {
--		return fmt.Errorf("writing %s: %w", temp, err)
+-	temp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".mnemo-tmp-*")
+-	if err != nil {
+-		return fmt.Errorf("writing next to %s: %w", path, err)
 -	}
--	if err := os.Rename(temp, path); err != nil {
--		os.Remove(temp)
+-	_, err = temp.Write(content)
+-	if err == nil {
+-		err = temp.Chmod(mode)
+-	}
+-	if err == nil {
+-		err = temp.Sync()
+-	}
+-	if closed := temp.Close(); err == nil {
+-		err = closed
+-	}
+-	if err == nil {
+-		err = os.Rename(temp.Name(), path)
+-	}
+-	if err != nil {
+-		os.Remove(temp.Name())
 -		return fmt.Errorf("replacing %s: %w", path, err)
 -	}
 -	return nil
-+	_, _ = rand.Read, hex.EncodeToString
 +	return os.WriteFile(path, content, mode)
  }
  
- func read(path string) (string, bool, error) {
+ // resolve follows symbolic links to the file a path names, whether or not that

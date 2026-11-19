@@ -31,16 +31,17 @@ func mcpCommand() *cobra.Command {
 
 // toolArg validates the optional tool name.
 func toolArg(cmd *cobra.Command, args []string) error {
+	// --path writes one file, so it needs one tool: with none, each tool would
+	// write its own format into the file. Checked before anything else, because
+	// no tool named is exactly the case it is about.
+	if path, _ := cmd.Flags().GetString("path"); path != "" && len(args) == 0 {
+		return usage("--path writes one tool's file, so name the tool: mnemo %s codex --path %s", cmd.Name(), path)
+	}
 	if len(args) == 0 {
 		return nil
 	}
 	if len(args) > 1 {
 		return usage("name one tool, or none for all of them")
-	}
-	// --path writes one file, so it needs one tool: with none, the first tool
-	// would write its format into the file and the next would refuse it.
-	if path, _ := cmd.Flags().GetString("path"); path != "" && len(args) == 0 {
-		return usage("--path writes one tool's file, so name the tool: mnemo mcp add codex --path %s", path)
 	}
 	if !slices.Contains(integration.Names, args[0]) {
 		return usage("%q is not a tool mnemo knows. It knows: %s", args[0], strings.Join(integration.Names, ", "))
@@ -216,7 +217,8 @@ func report(out io.Writer, results []integration.Result) error {
 		}
 	}
 	if len(refusedTools) > 0 {
-		return fmt.Errorf("%s not changed; nothing was written", strings.Join(refusedTools, ", "))
+		// Only for the tools refused: the others above may well have been written.
+		return fmt.Errorf("refused, so nothing was written for: %s", strings.Join(refusedTools, ", "))
 	}
 	return nil
 }

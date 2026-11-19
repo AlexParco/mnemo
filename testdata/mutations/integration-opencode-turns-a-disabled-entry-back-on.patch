@@ -1,0 +1,15 @@
+Breaks: adding again sets enabled on mnemo's opencode entry, so an entry the person turned off is turned back on.
+Must fail: go test ./internal/integration -run '^TestOpencodeLeavesADisabledEntryDisabled$'
+
+diff --git a/internal/integration/opencode.go b/internal/integration/opencode.go
+--- a/internal/integration/opencode.go
++++ b/internal/integration/opencode.go
+@@ -79,7 +79,7 @@
+ 		{"mcp.mnemo.type", entry.Type},
+ 		{"mcp.mnemo.command", entry.Command},
+ 	}
+-	if !existing.Exists() {
++	if true {
+ 		// Only a new entry is enabled: running add again changes nothing else, and
+ 		// an entry the person turned off stays off.
+ 		settings = append(settings, setting{"mcp.mnemo.enabled", entry.Enabled})

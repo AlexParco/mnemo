@@ -1,7 +1,7 @@
 package integration
 
 import (
-	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -28,46 +28,38 @@ func ClaudeCommands() string {
 	return "claude plugin marketplace add " + Marketplace + "\nclaude plugin install " + PluginRef
 }
 
-// InstalledVersion is the version of the plugin Claude Code has, and whether it
-// could be worked out at all.
-func InstalledVersion(run func(args ...string) (string, error)) (string, bool) {
-	if run == nil {
-		run = claudeCommand
-	}
-	out, err := run("plugin", "list")
-	if err != nil {
-		return "", false
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if !strings.Contains(line, "mnemo") {
-			continue
-		}
-		// The version is the first thing on the line that looks like one.
-		for _, field := range strings.Fields(strings.NewReplacer("(", " ", ")", " ", ",", " ").Replace(line)) {
-			if version := strings.TrimPrefix(field, "v"); looksLikeVersion(version) {
-				return version, true
-			}
-		}
-	}
-	return "", false
+// installed is what Claude Code says about mnemo's plugin.
+type installed struct {
+	found, enabled bool
+	version        string
 }
 
-func looksLikeVersion(value string) bool {
-	parts := strings.Split(value, ".")
-	if len(parts) < 2 {
-		return false
+// installedPlugin asks Claude Code about mnemo's plugin, in its JSON form.
+//
+// The plain `claude plugin list` spreads one plugin over several lines — the id
+// on one, `Version:` and `Status:` on the ones under it — and reading it a line at
+// a time found no version and no status: a disabled plugin counted as
+// registered, and a different implementation was reported as added.
+func installedPlugin(run func(args ...string) (string, error)) (installed, error) {
+	out, err := run("plugin", "list", "--json")
+	if err != nil {
+		return installed{}, fmt.Errorf("claude plugin list --json failed: %s", strings.TrimSpace(out))
 	}
-	for _, part := range parts {
-		if part == "" {
-			return false
+	list := gjson.Parse(out)
+	if !gjson.Valid(out) || !list.IsArray() {
+		return installed{}, fmt.Errorf("claude plugin list --json did not answer a JSON list: %s", strings.TrimSpace(out))
+	}
+	var plugin installed
+	for _, entry := range list.Array() {
+		if entry.Get("id").String() != PluginRef {
+			continue
 		}
-		for _, r := range part {
-			if r < '0' || r > '9' {
-				return false
-			}
+		// Installed in more than one scope: the enabled one is the one a chat gets.
+		if !plugin.found || (!plugin.enabled && entry.Get("enabled").Bool()) {
+			plugin = installed{found: true, enabled: entry.Get("enabled").Bool(), version: entry.Get("version").String()}
 		}
 	}
-	return true
+	return plugin, nil
 }
 
 // AddClaude installs the plugin and checks that what got installed is this
@@ -109,17 +101,39 @@ func AddClaude(version string, run func(args ...string) (string, error)) (Result
 		result.Advice = strings.TrimSpace(out) + "\nRun these by hand:\n" + ClaudeCommands()
 		return result, nil
 	}
-	installed, known := InstalledVersion(run)
+	plugin, err := installedPlugin(run)
+	release := version != "dev"
 	switch {
-	case known && version != "dev" && installed != strings.TrimPrefix(version, "v"):
-		result.Outcome, result.Detail = Refused, "the marketplace served plugin "+installed
+	case err != nil || !plugin.found || (release && plugin.version == ""):
+		// Without the version there is nothing to compare, and saying added would
+		// be saying the plugin is this binary's without knowing.
+		if !release {
+			break
+		}
+		why := "claude plugin list --json does not show " + PluginRef
+		if err != nil {
+			why = err.Error()
+		} else if plugin.found {
+			why = "claude plugin list --json shows " + PluginRef + " with no version"
+		}
+		result.Outcome, result.Detail = Refused, "mnemo could not tell which plugin was installed"
+		result.Advice = why + "\nSo mnemo cannot check that the plugin is this binary's (" + version + "). Check with: " +
+			"claude plugin list\nOr wire this binary into one project instead:\n" +
+			"  mnemo mcp add claude --path <project>/.mcp.json"
+		return result, nil
+	case !plugin.enabled:
+		result.Outcome, result.Detail = Refused, PluginRef+" is installed but disabled"
+		result.Advice = "A chat started now would not have mnemo. Enable it with: claude plugin enable " + PluginRef
+		return result, nil
+	case release && plugin.version != strings.TrimPrefix(version, "v"):
+		result.Outcome, result.Detail = Refused, "the marketplace served plugin "+plugin.version
 		result.Advice = fmt.Sprintf("This binary is %s, and the plugin that was installed is %s — a different "+
 			"implementation, which does not use this binary and does not read the store this binary reads.\n"+
 			"Remove it with: claude plugin uninstall %s\n"+
 			"Then wire this binary into one project instead:\n"+
-			"  mnemo mcp add claude --path <project>/.mcp.json", version, installed, PluginRef)
+			"  mnemo mcp add claude --path <project>/.mcp.json", version, plugin.version, PluginRef)
 		return result, nil
-	case known && version == "dev":
+	case !release:
 		// A build from a working copy cannot match any published version, so
 		// there is nothing to compare and nothing to refuse. Said anyway,
 		// because this is the one case where somebody gets a plugin that is not
@@ -127,7 +141,7 @@ func AddClaude(version string, run func(args ...string) (string, error)) (Result
 		// somewhere else — says nothing about why.
 		result.Advice = fmt.Sprintf("This binary is a build from a working copy and the plugin installed is %s, "+
 			"from the marketplace. If that release is not this code, the chat will use the release and not this "+
-			"binary.\nTo use this binary in one project: mnemo mcp add claude --path <project>/.mcp.json", installed)
+			"binary.\nTo use this binary in one project: mnemo mcp add claude --path <project>/.mcp.json", plugin.version)
 	}
 	result.Outcome, result.Detail = Added, PluginRef
 	return result, nil
@@ -148,7 +162,8 @@ func RemoveClaude(run func(args ...string) (string, error)) (Result, error) {
 		// Asked, not guessed from the words in the output: plenty of real
 		// failures contain "not found", and reporting those as nothing to remove
 		// left the plugin installed with nobody the wiser.
-		if !RegisteredClaude(run) {
+		// Installed counts, enabled or not: a disabled plugin is still there.
+		if plugin, err := installedPlugin(run); err == nil && !plugin.found {
 			result.Outcome = Nothing
 			return result, nil
 		}
@@ -169,17 +184,18 @@ func AddClaudeFile(path, mnemo string) (Result, error) {
 		return result, err
 	}
 
-	entry := map[string]any{
-		"command": mnemo,
-		"args":    []string{"serve"},
-		"env":     map[string]string{"MNEMO_TOOL": "claude"},
-	}
+	// A struct, so the entry is written in the same order every time.
+	entry := struct {
+		Command string            `json:"command"`
+		Args    []string          `json:"args"`
+		Env     map[string]string `json:"env"`
+	}{mnemo, []string{"serve"}, map[string]string{"MNEMO_TOOL": "claude"}}
 	if !existed || strings.TrimSpace(content) == "" {
-		fresh, err := json.MarshalIndent(map[string]any{"mcpServers": map[string]any{"mnemo": entry}}, "", "  ")
+		fresh, err := marshal(map[string]any{"mcpServers": map[string]any{"mnemo": entry}}, "", "  ")
 		if err != nil {
 			return result, err
 		}
-		if err := write(path, append(fresh, '\n')); err != nil {
+		if err := write(path, []byte(fresh+"\n")); err != nil {
 			return result, err
 		}
 		result.Outcome = Added
@@ -202,25 +218,19 @@ func AddClaudeFile(path, mnemo string) (Result, error) {
 		return result, nil
 	}
 
-	updated := content
-	for key, value := range map[string]any{
-		"mcpServers.mnemo.command":        mnemo,
-		"mcpServers.mnemo.args":           []string{"serve"},
-		"mcpServers.mnemo.env.MNEMO_TOOL": "claude",
-	} {
-		updated, err = sjson.Set(updated, key, value)
-		if err != nil {
-			return result, fmt.Errorf("editing %s: %w", path, err)
-		}
+	updated, err := setJSON(content, []setting{
+		{"mcpServers.mnemo.command", entry.Command},
+		{"mcpServers.mnemo.args", entry.Args},
+		{"mcpServers.mnemo.env.MNEMO_TOOL", "claude"},
+	})
+	if err != nil {
+		return result, fmt.Errorf("editing %s: %w", path, err)
 	}
 	if updated == content {
 		result.Outcome = Current
 		return result, nil
 	}
-	if err := backup(path); err != nil {
-		return result, err
-	}
-	if err := write(path, []byte(updated)); err != nil {
+	if err := replace(path, []byte(updated)); err != nil {
 		return result, err
 	}
 	result.Outcome = Added
@@ -245,14 +255,11 @@ func RemoveClaudeFile(path string) (Result, error) {
 		result.Advice = "The mcpServers.mnemo in this file does not look like mnemo's own entry, so it was left alone."
 		return result, nil
 	}
-	if err := backup(path); err != nil {
-		return result, err
-	}
 	updated, err := sjson.Delete(content, "mcpServers.mnemo")
 	if err != nil {
 		return result, err
 	}
-	if err := write(path, []byte(updated)); err != nil {
+	if err := replace(path, []byte(updated)); err != nil {
 		return result, err
 	}
 	result.Outcome = Removed
@@ -274,34 +281,42 @@ func RegisteredClaude(run func(args ...string) (string, error)) bool {
 	if run == nil {
 		run = claudeCommand
 	}
-	out, err := run("plugin", "list")
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "mnemo") && !strings.Contains(strings.ToLower(line), "disabled") {
-			return true
-		}
-	}
-	return false
+	plugin, err := installedPlugin(run)
+	return err == nil && plugin.enabled
 }
 
 // oursClaude reports whether an entry looks like one mnemo wrote: a mnemo
-// executable with exactly `serve` and nothing else. Anything with extra flags or
-// a different command belongs to whoever put it there.
+// executable with exactly `serve`, and nothing in its environment but the tool's
+// label. Anything with extra flags, a different command or a store of its own in
+// env belongs to whoever put it there.
 func oursClaude(entry gjson.Result) bool {
 	args := entry.Get("args").Array()
 	if len(args) != 1 || args[0].String() != "serve" {
 		return false
+	}
+	env := entry.Get("env")
+	if env.Exists() && !env.IsObject() {
+		return false
+	}
+	for key := range env.Map() {
+		if key != "MNEMO_TOOL" {
+			return false
+		}
 	}
 	command := entry.Get("command").String()
 	base := filepath.Base(command)
 	return base == "mnemo" || base == "mnemo.exe"
 }
 
+// claudeCommand runs claude. What it printed on stderr comes back only when it
+// failed, where it is the reason: on success it would be mixed into an answer
+// that has to parse, such as the JSON plugin list.
 func claudeCommand(args ...string) (string, error) {
-	cmd := exec.Command("claude", args...)
-	out, err := cmd.CombinedOutput()
+	out, err := exec.Command("claude", args...).Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		out = append(out, exit.Stderr...)
+	}
 	return string(out), err
 }
 

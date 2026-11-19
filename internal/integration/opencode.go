@@ -1,7 +1,6 @@
 package integration
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -33,26 +32,27 @@ func AddOpencode(path, mnemo string) (Result, error) {
 		return result, err
 	}
 
-	entry := map[string]any{
-		"type":        "local",
-		"command":     []string{mnemo, "serve"},
-		"enabled":     true,
-		"environment": map[string]string{"MNEMO_TOOL": "opencode"},
-	}
-	shown, err := json.MarshalIndent(map[string]any{"mcp": map[string]any{"mnemo": entry}}, "", "  ")
+	// A struct, so the entry is written in the same order every time.
+	entry := struct {
+		Type        string            `json:"type"`
+		Command     []string          `json:"command"`
+		Enabled     bool              `json:"enabled"`
+		Environment map[string]string `json:"environment"`
+	}{"local", []string{mnemo, "serve"}, true, map[string]string{"MNEMO_TOOL": "opencode"}}
+	shown, err := marshal(map[string]any{"mcp": map[string]any{"mnemo": entry}}, "", "  ")
 	if err != nil {
 		return result, err
 	}
 
 	if !existed || strings.TrimSpace(content) == "" {
-		fresh, err := json.MarshalIndent(map[string]any{
-			"$schema": opencodeSchema,
-			"mcp":     map[string]any{"mnemo": entry},
-		}, "", "  ")
+		fresh, err := marshal(struct {
+			Schema string         `json:"$schema"`
+			MCP    map[string]any `json:"mcp"`
+		}{opencodeSchema, map[string]any{"mnemo": entry}}, "", "  ")
 		if err != nil {
 			return result, err
 		}
-		if err := write(path, append(fresh, '\n')); err != nil {
+		if err := write(path, []byte(fresh+"\n")); err != nil {
 			return result, err
 		}
 		result.Outcome = Added
@@ -63,38 +63,38 @@ func AddOpencode(path, mnemo string) (Result, error) {
 		// A file with comments, or JSON5. Rewriting it would destroy something
 		// opencode accepts and mnemo does not understand.
 		result.Outcome = Refused
-		result.Advice = "This file is not plain JSON, so mnemo left it alone. Add this by hand:\n" + string(shown)
+		result.Advice = "This file is not plain JSON, so mnemo left it alone. Add this by hand:\n" + shown
 		return result, nil
 	}
 
-	if existing := gjson.Get(content, "mcp.mnemo"); existing.Exists() && !oursOpencode(existing, mnemo) {
+	existing := gjson.Get(content, "mcp.mnemo")
+	if existing.Exists() && !oursOpencode(existing, mnemo) {
 		result.Outcome = Refused
 		result.Advice = "There is already an mcp.mnemo in this file that does not look like mnemo's.\n" +
 			"Remove it and run this again."
 		return result, nil
 	}
 
-	updated := content
-	for key, value := range map[string]any{
-		"mcp.mnemo.type":                   entry["type"],
-		"mcp.mnemo.command":                entry["command"],
-		"mcp.mnemo.enabled":                entry["enabled"],
-		"mcp.mnemo.environment.MNEMO_TOOL": "opencode",
-	} {
-		updated, err = sjson.Set(updated, key, value)
-		if err != nil {
-			return result, fmt.Errorf("editing %s: %w", path, err)
-		}
+	settings := []setting{
+		{"mcp.mnemo.type", entry.Type},
+		{"mcp.mnemo.command", entry.Command},
+	}
+	if !existing.Exists() {
+		// Only a new entry is enabled: running add again changes nothing else, and
+		// an entry the person turned off stays off.
+		settings = append(settings, setting{"mcp.mnemo.enabled", entry.Enabled})
+	}
+	settings = append(settings, setting{"mcp.mnemo.environment.MNEMO_TOOL", "opencode"})
+	updated, err := setJSON(content, settings)
+	if err != nil {
+		return result, fmt.Errorf("editing %s: %w", path, err)
 	}
 
 	if updated == content {
 		result.Outcome = Current
 		return result, nil
 	}
-	if err := backup(path); err != nil {
-		return result, err
-	}
-	if err := write(path, []byte(updated)); err != nil {
+	if err := replace(path, []byte(updated)); err != nil {
 		return result, err
 	}
 	result.Outcome = Added
@@ -122,14 +122,11 @@ func RemoveOpencode(path string) (Result, error) {
 		result.Advice = "The mcp.mnemo in this file does not look like mnemo's, so it was left alone."
 		return result, nil
 	}
-	if err := backup(path); err != nil {
-		return result, err
-	}
 	updated, err := sjson.Delete(content, "mcp.mnemo")
 	if err != nil {
 		return result, err
 	}
-	if err := write(path, []byte(updated)); err != nil {
+	if err := replace(path, []byte(updated)); err != nil {
 		return result, err
 	}
 	result.Outcome = Removed

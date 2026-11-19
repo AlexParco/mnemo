@@ -1,0 +1,15 @@
+Breaks: [mcp_servers.mnemo] is appended after an inline `mcp_servers = { ... }`, which TOML does not allow, so Codex cannot start with the file mnemo wrote.
+Must fail: go test ./internal/integration -run '^TestCodexWillNotAddATableAfterAnInlineOne$'
+
+diff --git a/internal/integration/codex.go b/internal/integration/codex.go
+--- a/internal/integration/codex.go
++++ b/internal/integration/codex.go
+@@ -274,7 +274,7 @@
+ 	if _, err := toml.Decode(content, &parsed); err != nil {
+ 		return fmt.Errorf("the edited file is not valid TOML: %w", err)
+ 	}
+-	if inlineServers(content) {
++	if inlineServers(content) && false {
+ 		return fmt.Errorf("this file sets mcp_servers as an inline table (`mcp_servers = { … }`), and TOML does " +
+ 			"not allow a [mcp_servers.mnemo] table after it, so Codex would refuse the file.\nAdd mnemo to that " +
+ 			"inline table by hand, or write its servers as [mcp_servers.<name>] tables and run this again")

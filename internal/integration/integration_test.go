@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -35,6 +37,53 @@ func slurp(t *testing.T, path string) string {
 }
 
 const mnemo = "/somewhere/bin/mnemo"
+
+// later moves a file's modification time a second on, as a person's edit after
+// mnemo's write would.
+func later(t *testing.T, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime().Add(time.Second), info.ModTime().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// claudeOnPath puts a claude on the PATH, so the installed check passes on a
+// machine without Claude Code — CI's, where the controls run. It is never run:
+// every test hands AddClaude its own runner.
+func claudeOnPath(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in claude is a shell script")
+	}
+	bin := t.TempDir()
+	put(t, filepath.Join(bin, "claude"), "#!/bin/sh\nexit 99\n")
+	if err := os.Chmod(filepath.Join(bin, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// pluginList is what Claude Code 2.1.328 answers to `claude plugin list --json`,
+// copied from a real run, with the version and the status filled in.
+func pluginList(version string, enabled bool) string {
+	return fmt.Sprintf(`[
+  {
+    "id": "mnemo@mnemo",
+    "version": %q,
+    "scope": "user",
+    "enabled": %t,
+    "installPath": "/home/me/.claude/plugins/cache/mnemo/mnemo/%s",
+    "installedAt": "2026-07-15T16:51:48.266Z",
+    "lastUpdated": "2026-07-15T18:29:37.805Z",
+    "projectEnabled": false
+  }
+]
+`, version, enabled, version)
+}
 
 // Codex keeps comments in its config, and every TOML library drops them when it
 // rewrites a file. That is why the edit is textual, and this is the test that
@@ -312,6 +361,7 @@ func TestClaudeFileGivesTheToolsAndSaysWhatItDoesNot(t *testing.T) {
 // they can run themselves.
 func TestClaudePluginFailuresSayWhatToRun(t *testing.T) {
 	t.Run("the marketplace is already added", func(t *testing.T) {
+		claudeOnPath(t)
 		var ran []string
 		result, err := AddClaude("0.5.0", func(args ...string) (string, error) {
 			ran = append(ran, strings.Join(args, " "))
@@ -319,15 +369,12 @@ func TestClaudePluginFailuresSayWhatToRun(t *testing.T) {
 			case "marketplace":
 				return "marketplace mnemo already exists", fmt.Errorf("exit 1")
 			case "list":
-				return "mnemo@mnemo  0.5.0  enabled", nil
+				return pluginList("0.5.0", true), nil
 			}
 			return "installed", nil
 		})
 		if err != nil {
 			t.Fatal(err)
-		}
-		if !Installed("claude") {
-			t.Skip("claude is not on this machine, so the installed check short-circuits")
 		}
 		if result.Outcome != Added {
 			t.Errorf("result = %+v; an existing marketplace counts as success", result)
@@ -338,9 +385,7 @@ func TestClaudePluginFailuresSayWhatToRun(t *testing.T) {
 	})
 
 	t.Run("installing fails", func(t *testing.T) {
-		if !Installed("claude") {
-			t.Skip("claude is not on this machine")
-		}
+		claudeOnPath(t)
 		result, err := AddClaude("0.5.0", func(args ...string) (string, error) {
 			if args[1] == "install" {
 				return "network unreachable", fmt.Errorf("exit 1")
@@ -403,6 +448,9 @@ func TestTheBackupIsTheFileAsItWasJustBefore(t *testing.T) {
 	withBlock := slurp(t, path)
 	edited = strings.Replace(withBlock, "model = \"a-model\"", "model = \"a-model\"\n\n[tui]\ntheme = \"dark\"", 1)
 	put(t, path, edited)
+	// An edit a person makes comes later than mnemo's write. Said outright,
+	// because a test runs faster than the filesystem's clock ticks.
+	later(t, path)
 
 	if _, err := AddCodex(path, "/elsewhere/mnemo"); err != nil {
 		t.Fatal(err)
@@ -433,8 +481,10 @@ func TestAQuotedMarkerIsNotAMarker(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.toml")
 			put(t, path, original)
 
-			if _, err := AddCodex(path, mnemo); err != nil {
-				t.Fatal(err)
+			// Quoting a marker does not stop anything: it is not a marker, so it
+			// is neither a block to cut nor a second begin line to refuse over.
+			if added, err := AddCodex(path, mnemo); err != nil || added.Outcome != Added {
+				t.Fatalf("adding = %+v, %v", added, err)
 			}
 			after := slurp(t, path)
 			for _, keep := range []string{"model = \"a-model\"", "approval_policy = \"on-request\""} {
@@ -447,8 +497,8 @@ func TestAQuotedMarkerIsNotAMarker(t *testing.T) {
 				t.Errorf("adding left invalid TOML: %v\n%s", err, after)
 			}
 
-			if _, err := RemoveCodex(path); err != nil {
-				t.Fatal(err)
+			if removed, err := RemoveCodex(path); err != nil || removed.Outcome != Removed {
+				t.Fatalf("removing = %+v, %v", removed, err)
 			}
 			cleaned := slurp(t, path)
 			for _, keep := range []string{"model = \"a-model\"", "approval_policy = \"on-request\""} {
@@ -618,12 +668,10 @@ func TestOpencodeWillNotClaimAnEntryWithItsOwnFlags(t *testing.T) {
 // the one running here. Installing that and reporting success hands a chat a
 // mnemo that keeps its memory somewhere else, and nothing downstream notices.
 func TestClaudeRefusesAPluginThatIsNotThisBinarys(t *testing.T) {
-	if !Installed("claude") {
-		t.Skip("claude is not on this machine")
-	}
+	claudeOnPath(t)
 	result, err := AddClaude("0.5.0", func(args ...string) (string, error) {
 		if args[1] == "list" {
-			return "mnemo@mnemo  0.4.0  enabled", nil
+			return pluginList("0.4.0", true), nil
 		}
 		return "ok", nil
 	})
@@ -643,7 +691,7 @@ func TestClaudeRefusesAPluginThatIsNotThisBinarys(t *testing.T) {
 	// on that account.
 	dev, err := AddClaude("dev", func(args ...string) (string, error) {
 		if args[1] == "list" {
-			return "mnemo@mnemo  0.4.0  enabled", nil
+			return pluginList("0.4.0", true), nil
 		}
 		return "ok", nil
 	})
@@ -702,5 +750,257 @@ func TestMarkersInsideAStringAreNotABlock(t *testing.T) {
 	var parsed map[string]any
 	if _, err := toml.Decode(after, &parsed); err != nil {
 		t.Errorf("the edit left invalid TOML: %v\n%s", err, after)
+	}
+}
+
+// Claude Code's own answer, in the shape it really has. The plain list spreads
+// one plugin over several lines, and reading it a line at a time found neither
+// the version nor the status: a disabled plugin counted as registered, and a
+// different implementation was installed and reported as added.
+func TestClaudeReadsWhatThePluginListReallySays(t *testing.T) {
+	claudeOnPath(t)
+	answering := func(list string) func(args ...string) (string, error) {
+		return func(args ...string) (string, error) {
+			if args[1] == "list" {
+				return list, nil
+			}
+			return "ok", nil
+		}
+	}
+
+	if !RegisteredClaude(answering(pluginList("0.5.0", true))) {
+		t.Error("an enabled plugin does not count as registered")
+	}
+	if RegisteredClaude(answering(pluginList("0.5.0", false))) {
+		t.Error("a disabled plugin counts as registered, so mnemo run opens a chat with the plugin off")
+	}
+
+	disabled, err := AddClaude("0.5.0", answering(pluginList("0.5.0", false)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled.Outcome != Refused || !strings.Contains(disabled.Advice, "claude plugin enable "+PluginRef) {
+		t.Errorf("a disabled plugin = %+v, want a refusal that says how to enable it", disabled)
+	}
+
+	// The plain list, as Claude Code 2.1.328 prints it: no version can be read
+	// from that, and a release build must not say added without one.
+	plain := "Installed plugins:\n\n  ❯ mnemo@mnemo\n    Version: 0.4.0\n    Scope: user\n    Status: ✔ enabled\n"
+	for name, list := range map[string]string{
+		"the plain list":       plain,
+		"a list without mnemo": "[]\n",
+	} {
+		result, err := AddClaude("0.5.0", answering(list))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Outcome != Refused {
+			t.Errorf("%s = %+v, want a refusal: nothing says the plugin is this binary's", name, result)
+		}
+	}
+}
+
+// A begin line left behind by somebody who deleted mnemo's block by hand used to
+// be ignored, so the next add appended a block after the person's own tables and
+// the "block" became everything from the stray line to the new end marker. The
+// remove after that took the tables with it.
+func TestCodexALeftOverBeginLineIsNotStretchedOverTheFile(t *testing.T) {
+	t.Run("adding refuses rather than add a block after it", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		original := "model = \"o3\"\n\n" + codexBegin + "\n\n[profiles.work]\nmodel = \"o4\"\n\n[tui]\ntheme = \"dark\"\n"
+		put(t, path, original)
+		result, err := AddCodex(path, mnemo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Outcome != Refused {
+			t.Errorf("result = %+v, want a refusal", result)
+		}
+		if slurp(t, path) != original {
+			t.Errorf("the file was changed:\n%s", slurp(t, path))
+		}
+	})
+
+	t.Run("a file that already has the damage is refused both ways", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.toml")
+		original := "model = \"o3\"\n\n" + codexBegin + "\n\n[profiles.work]\nmodel = \"o4\"\n\n[tui]\ntheme = \"dark\"\n\n" +
+			codexEntry("/old/mnemo") + "\n"
+		put(t, path, original)
+		removed, err := RemoveCodex(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if removed.Outcome != Refused || !strings.Contains(removed.Advice, "more than one") {
+			t.Errorf("removing = %+v, want a refusal", removed)
+		}
+		if slurp(t, path) != original {
+			t.Errorf("removing cut the person's tables:\n%s", slurp(t, path))
+		}
+		added, err := AddCodex(path, mnemo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if added.Outcome != Refused || slurp(t, path) != original {
+			t.Errorf("adding = %+v:\n%s", added, slurp(t, path))
+		}
+	})
+}
+
+// TOML closes an inline table where its brace does, so a [mcp_servers.mnemo]
+// after `mcp_servers = { … }` is a file Codex will not start with. The parser
+// used to check the edit accepts it, so the check has to say it.
+func TestCodexWillNotAddATableAfterAnInlineOne(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "model = \"o3\"\nmcp_servers = { other = { command = \"other\" } }\n"
+	put(t, path, original)
+	result, err := AddCodex(path, mnemo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Outcome != Refused || !strings.Contains(result.Advice, "inline table") {
+		t.Errorf("result = %+v, want a refusal that names the inline table", result)
+	}
+	if slurp(t, path) != original {
+		t.Errorf("the file was changed:\n%s", slurp(t, path))
+	}
+
+	// Dotted keys are not the same thing: a table header may add to them.
+	dotted := filepath.Join(t.TempDir(), "config.toml")
+	put(t, dotted, "mcp_servers.other.command = \"other\"\n")
+	if result, err := AddCodex(dotted, mnemo); err != nil || result.Outcome != Added {
+		t.Errorf("after dotted keys = %+v, %v", result, err)
+	}
+}
+
+// A teammate's entry runs the same mnemo serve against their own store, which
+// lives in env. Taking it over moved them onto this machine's store.
+func TestTheClaudeFileWillNotTakeOverAnEntryWithItsOwnStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ".mcp.json")
+	original := "{\"mcpServers\":{\"mnemo\":{\"command\":\"mnemo\",\"args\":[\"serve\"]," +
+		"\"env\":{\"MNEMO_DIR\":\"/srv/team-memory\"}}}}\n"
+	put(t, path, original)
+
+	added, err := AddClaudeFile(path, mnemo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.Outcome != Refused {
+		t.Errorf("adding = %+v, want a refusal", added)
+	}
+	removed, err := RemoveClaudeFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed.Outcome != Nothing {
+		t.Errorf("removing = %+v", removed)
+	}
+	if slurp(t, path) != original {
+		t.Errorf("the teammate's entry was changed:\n%s", slurp(t, path))
+	}
+}
+
+// A new entry goes in as the file is laid out, in the same order every time, and
+// an entry that already says what it should is left as its author laid it out.
+// Setting keys from a Go map put them in a different order run to run, squeezed
+// the entry onto one line, and called a pretty-printed entry changed.
+func TestJSONEditsFollowTheFilesLayout(t *testing.T) {
+	t.Run("a new entry", func(t *testing.T) {
+		original := "{\n  \"theme\": \"gruvbox\",\n  \"mcp\": {\n    \"other\": { \"type\": \"local\" }\n  }\n}\n"
+		want := "{\n  \"theme\": \"gruvbox\",\n  \"mcp\": {\n    \"other\": { \"type\": \"local\" },\n" +
+			"    \"mnemo\": {\n      \"type\": \"local\",\n      \"command\": [\n        \"" + mnemo + "\",\n" +
+			"        \"serve\"\n      ],\n      \"enabled\": true,\n      \"environment\": {\n" +
+			"        \"MNEMO_TOOL\": \"opencode\"\n      }\n    }\n  }\n}\n"
+		for range 10 {
+			path := filepath.Join(t.TempDir(), "opencode.json")
+			put(t, path, original)
+			if _, err := AddOpencode(path, mnemo); err != nil {
+				t.Fatal(err)
+			}
+			if got := slurp(t, path); got != want {
+				t.Fatalf("the entry went in as:\n%s\nwant:\n%s", got, want)
+			}
+		}
+	})
+
+	t.Run("an entry that is already right", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), ".mcp.json")
+		original := "{\n  \"mcpServers\": {\n    \"mnemo\": {\n      \"command\": \"" + mnemo + "\",\n" +
+			"      \"args\": [\n        \"serve\"\n      ],\n      \"env\": { \"MNEMO_TOOL\": \"claude\" }\n    }\n  }\n}\n"
+		put(t, path, original)
+		result, err := AddClaudeFile(path, mnemo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Outcome != Current || slurp(t, path) != original {
+			t.Errorf("result = %+v, and the file is now:\n%s", result, slurp(t, path))
+		}
+	})
+}
+
+// Running add again changes nothing else, and an entry the person turned off is
+// one of the things it does not change.
+func TestOpencodeLeavesADisabledEntryDisabled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.json")
+	put(t, path, "{\"mcp\":{\"mnemo\":{\"type\":\"local\",\"command\":[\"/old/mnemo\",\"serve\"],\"enabled\":false,"+
+		"\"environment\":{\"MNEMO_TOOL\":\"opencode\"}}}}\n")
+	result, err := AddOpencode(path, mnemo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := slurp(t, path)
+	if result.Outcome != Added || !strings.Contains(after, mnemo) {
+		t.Fatalf("result = %+v:\n%s", result, after)
+	}
+	if !strings.Contains(after, "\"enabled\":false") {
+		t.Errorf("adding turned the entry back on:\n%s", after)
+	}
+}
+
+// The copy is the person's file. A run that finds the file exactly as mnemo
+// last wrote it keeps the copy it has, because replacing it with mnemo's own
+// output would throw away the only version the person wrote — and the run that
+// needs it is usually the one after a change that went wrong.
+func TestTheBackupIsNotReplacedByMnemosOwnOutput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	original := "# the person's own\nmodel = \"o3\"\n"
+	put(t, path, original)
+	if _, err := AddCodex(path, mnemo); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AddCodex(path, "/elsewhere/mnemo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveCodex(path); err != nil {
+		t.Fatal(err)
+	}
+	if kept := slurp(t, path+backupSuffix); kept != original {
+		t.Errorf("the backup is mnemo's own output, not the person's file:\n%s", kept)
+	}
+}
+
+// On a fresh machine the dotfiles link is there before the file it points at.
+// Replacing the link with a plain file cut the config off from the repository.
+func TestWritingFollowsALinkToAFileNotThereYet(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "codex.toml")
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "config.toml")
+	if err := os.Symlink(filepath.Join("dotfiles", "codex.toml"), link); err != nil {
+		t.Skipf("this filesystem has no symlinks: %v", err)
+	}
+	if _, err := AddCodex(link, mnemo); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Error("the link was replaced by a regular file")
+	}
+	if !strings.Contains(slurp(t, real), "[mcp_servers.mnemo]") {
+		t.Error("the entry did not reach the file the link points at")
 	}
 }

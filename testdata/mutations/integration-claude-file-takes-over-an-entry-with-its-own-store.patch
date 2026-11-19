@@ -1,0 +1,15 @@
+Breaks: a teammate's mnemo serve entry that points at its own store through env is taken for mnemo's, so adding moves them onto this machine's store and removing deletes it.
+Must fail: go test ./internal/integration -run '^TestTheClaudeFileWillNotTakeOverAnEntryWithItsOwnStore$'
+
+diff --git a/internal/integration/claude.go b/internal/integration/claude.go
+--- a/internal/integration/claude.go
++++ b/internal/integration/claude.go
+@@ -299,7 +299,7 @@
+ 		return false
+ 	}
+ 	for key := range env.Map() {
+-		if key != "MNEMO_TOOL" {
++		if key != "MNEMO_TOOL" && false {
+ 			return false
+ 		}
+ 	}

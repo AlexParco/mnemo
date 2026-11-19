@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -147,8 +148,24 @@ func open(cmd *cobra.Command, tool, name, directory string, toolArgs []string) e
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Opening %s as %s in %s.\n", tool, address, directory); err != nil {
 		return err
 	}
-	return launch(directory, executable, toolArgs, append(os.Environ(),
+	return launch(directory, executable, toolArgs, append(without(os.Environ(), "MNEMO_AGENT", "MNEMO_TOOL"),
 		"MNEMO_AGENT="+name, "MNEMO_TOOL="+tool))
+}
+
+// without is an environment with the named variables taken out.
+//
+// Appending is not replacing. Inside a chat both are set already, and with two
+// of a name the first one wins — in glibc, in Go and in node — so a tool opened
+// from a chat took the chat's own name and label.
+func without(environment []string, names ...string) []string {
+	kept := environment[:0:0]
+	for _, entry := range environment {
+		name, _, _ := strings.Cut(entry, "=")
+		if !slices.Contains(names, name) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
 }
 
 // holderOf says who holds an address, in the words a refusal uses: in this
@@ -182,7 +199,9 @@ func registeredFor(tool, directory string) bool {
 		if where, err := configFileFor(tool); err == nil && integration.RegisteredCodex(where) {
 			return true
 		}
-		return integration.RegisteredCodex(filepath.Join(directory, ".codex", "config.toml"))
+		// The project's own file counts with or without mnemo's markers: it was
+		// written by whoever set the repository up, not by mnemo mcp add.
+		return integration.DeclaresCodex(filepath.Join(directory, ".codex", "config.toml"))
 	case "opencode":
 		if where, err := configFileFor(tool); err == nil && integration.RegisteredOpencode(where) {
 			return true

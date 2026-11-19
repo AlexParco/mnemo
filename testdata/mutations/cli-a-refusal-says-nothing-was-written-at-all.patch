@@ -1,0 +1,15 @@
+Breaks: a refusal ends with nothing was written, as if for the whole run, when the tools above it may have been written.
+Must fail: go test ./internal/cli -run '^TestARefusalSaysWhichToolsWereNotWritten$'
+
+diff --git a/internal/cli/mcp.go b/internal/cli/mcp.go
+--- a/internal/cli/mcp.go
++++ b/internal/cli/mcp.go
+@@ -218,7 +218,7 @@
+ 	}
+ 	if len(refusedTools) > 0 {
+ 		// Only for the tools refused: the others above may well have been written.
+-		return fmt.Errorf("refused, so nothing was written for: %s", strings.Join(refusedTools, ", "))
++		return fmt.Errorf("%s not changed; nothing was written", strings.Join(refusedTools, ", "))
+ 	}
+ 	return nil
+ }

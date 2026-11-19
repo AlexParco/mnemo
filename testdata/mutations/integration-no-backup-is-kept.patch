@@ -2,18 +2,24 @@ Breaks: the file is changed with no copy of what it was, so a person whose confi
 Must fail: go test ./internal/integration -run '^TestCodexKeepsWhatThePersonWrote$|^TestTheBackupIsTheFileAsItWasJustBefore$'
 
 diff --git a/internal/integration/integration.go b/internal/integration/integration.go
-index 9613fbb..c44fff4 100644
 --- a/internal/integration/integration.go
 +++ b/internal/integration/integration.go
-@@ -118,15 +118,7 @@ const backupSuffix = ".mnemo-backup"
- // about to make, and by the time somebody reaches for it, a snapshot from the
- // first run has lost every change they made since.
+@@ -137,22 +137,7 @@
+ // told by the modification time, which stamp copies onto the backup after every
+ // write.
  func backup(path string) error {
 -	target := path + backupSuffix
--	content, err := os.ReadFile(path)
+-	current, err := os.Stat(path)
 -	if errors.Is(err, os.ErrNotExist) {
 -		return nil
 -	}
+-	if err != nil {
+-		return err
+-	}
+-	if kept, err := os.Stat(target); err == nil && kept.ModTime().Equal(current.ModTime()) {
+-		return nil
+-	}
+-	content, err := os.ReadFile(path)
 -	if err != nil {
 -		return err
 -	}
@@ -21,4 +27,4 @@ index 9613fbb..c44fff4 100644
 +	return nil
  }
  
- // write replaces a file in one step, so a tool reading it never sees half.
+ // stamp gives the backup the modification time of the file mnemo just wrote, so

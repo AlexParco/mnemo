@@ -21,6 +21,7 @@ import (
 
 	"github.com/AlexParco/mnemo/internal/build"
 	"github.com/AlexParco/mnemo/internal/config"
+	"github.com/AlexParco/mnemo/internal/integration"
 	"github.com/AlexParco/mnemo/internal/mailbox"
 	"github.com/AlexParco/mnemo/internal/store"
 
@@ -608,6 +609,10 @@ func TestUsageErrorsHaveTheirOwnExitCode(t *testing.T) {
 		{"mcp"},
 		{"mcp", "add", "gemini"},
 		{"mcp", "add", "codex", "opencode"},
+		// --path is one file, so it needs one tool: with none, each tool wrote
+		// its own format into it.
+		{"mcp", "add", "--path", filepath.Join(t.TempDir(), "proj.json")},
+		{"mcp", "remove", "--path", filepath.Join(t.TempDir(), "proj.json")},
 		{"config", "foo"},
 		{"config", "set", "store.dir"},
 		{"--nosuchflag"},
@@ -1633,6 +1638,99 @@ func TestRunRefusesANameAChatAlreadyHolds(t *testing.T) {
 	}
 	if strings.Contains(out, "ran") {
 		t.Error("the tool was opened anyway")
+	}
+}
+
+// A tool opened from inside a chat gets its own name. Both variables are set in
+// a chat already, and appending a second copy of each left the first one —
+// the chat's — to win: glibc, Go and node all take the first. The stand-in
+// tool is env itself, which prints the environment exactly as it was given,
+// duplicates included; a shell would have tidied them away.
+func TestRunGivesTheToolItsOwnNameInsideAChat(t *testing.T) {
+	printer, err := exec.LookPath("env")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("there is no env to stand in for the tool")
+	}
+	home, env := machine(t, true)
+	work := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(printer, filepath.Join(bin, "codex")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	for i, entry := range env {
+		if strings.HasPrefix(entry, "PATH=") {
+			env[i] = "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")
+		}
+	}
+	env = append(env, "CODEX_HOME="+filepath.Join(work, "codex"), "MNEMO_MAILBOX_DIR="+filepath.Join(home, "mailbox"))
+	if out, code := runMnemo(t, env, "mcp", "add", "codex"); code != 0 {
+		t.Fatalf("registering: %d\n%s", code, out)
+	}
+
+	// Inside a chat called parent, opened in Claude Code.
+	out, code := runMnemo(t, append(env, "MNEMO_AGENT=parent", "MNEMO_TOOL=claude"), "run", "codex", work, "--name", "child")
+	if code != 0 {
+		t.Fatalf("opening: %d\n%s", code, out)
+	}
+	var agents, tools []string
+	for _, line := range strings.Split(out, "\n") {
+		if value, ok := strings.CutPrefix(line, "MNEMO_AGENT="); ok {
+			agents = append(agents, value)
+		}
+		if value, ok := strings.CutPrefix(line, "MNEMO_TOOL="); ok {
+			tools = append(tools, value)
+		}
+	}
+	if strings.Join(agents, ",") != "child" || strings.Join(tools, ",") != "codex" {
+		t.Errorf("the tool was given MNEMO_AGENT=%q and MNEMO_TOOL=%q, want child and codex once each:\n%s",
+			agents, tools, out)
+	}
+}
+
+// A project's own .codex/config.toml is written by whoever set the repository
+// up, not by mnemo mcp add, so a plain [mcp_servers.mnemo] in it counts.
+func TestRunCountsAProjectsOwnCodexEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake tool is a shell script")
+	}
+	home, env := machine(t, true)
+	work := t.TempDir()
+	bin := filepath.Join(home, "bin")
+	write(t, filepath.Join(bin, "codex"), "#!/bin/sh\necho ran\n")
+	if err := os.Chmod(filepath.Join(bin, "codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, entry := range env {
+		if strings.HasPrefix(entry, "PATH=") {
+			env[i] = "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")
+		}
+	}
+	env = append(env, "CODEX_HOME="+filepath.Join(home, "codex"), "MNEMO_MAILBOX_DIR="+filepath.Join(home, "mailbox"))
+	write(t, filepath.Join(work, ".codex", "config.toml"),
+		"[mcp_servers.mnemo]\ncommand = \"mnemo\"\nargs = [\"serve\"]\n")
+
+	out, code := runMnemo(t, env, "run", "codex", work, "--name", "alex")
+	if code != 0 || !strings.Contains(out, "ran") {
+		t.Errorf("a project that declares mnemo itself was refused (%d):\n%s", code, out)
+	}
+}
+
+// A refusal says which tools nothing was written for, and only those: the
+// others in the same run may well have been written.
+func TestARefusalSaysWhichToolsWereNotWritten(t *testing.T) {
+	err := report(io.Discard, []integration.Result{
+		{Tool: "claude", Outcome: integration.Added},
+		{Tool: "codex", Outcome: integration.Refused},
+	})
+	if err == nil {
+		t.Fatal("a refusal did not fail")
+	}
+	if !strings.Contains(err.Error(), "codex") || strings.Contains(err.Error(), "claude") ||
+		!strings.Contains(err.Error(), "for: codex") {
+		t.Errorf("the error reads %q", err)
 	}
 }
 

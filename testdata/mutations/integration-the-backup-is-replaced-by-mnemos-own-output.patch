@@ -1,0 +1,15 @@
+Breaks: the copy kept beside a config is replaced on every change, even when the file is still exactly what mnemo last wrote, so the person's own version is lost on the run after a change that went wrong.
+Must fail: go test ./internal/integration -run '^TestTheBackupIsNotReplacedByMnemosOwnOutput$'
+
+diff --git a/internal/integration/integration.go b/internal/integration/integration.go
+--- a/internal/integration/integration.go
++++ b/internal/integration/integration.go
+@@ -145,7 +145,7 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	if kept, err := os.Stat(target); err == nil && kept.ModTime().Equal(current.ModTime()) {
++	if kept, err := os.Stat(target); err == nil && kept.ModTime().Equal(current.ModTime()) && false {
+ 		return nil
+ 	}
+ 	content, err := os.ReadFile(path)

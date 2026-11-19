@@ -2,14 +2,13 @@ Breaks: an mcp_servers.mnemo a person wrote themselves is replaced, so a configu
 Must fail: go test ./internal/integration -run '^TestCodexWillNotTakeOverSomebodyElsesEntry$'
 
 diff --git a/internal/integration/codex.go b/internal/integration/codex.go
-index 537ed63..f937be5 100644
 --- a/internal/integration/codex.go
 +++ b/internal/integration/codex.go
-@@ -64,7 +64,7 @@ func AddCodex(path, mnemo string) (Result, error) {
- 			"block is its own.\nLeave one and run this again."
+@@ -56,7 +56,7 @@
+ 		result.Outcome, result.Advice = Refused, problem
  		return result, nil
  	}
--	if !marked && mentionsCodexMnemo(content) {
+-	if !markers.ours && mentionsCodexMnemo(content, markers) {
 +	if false {
  		// Somebody else's entry. Rewriting it would silently take over a
  		// configuration mnemo did not make.

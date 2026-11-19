@@ -26,12 +26,26 @@ add claude` warns when `mnemo` is not found there.
   whose plugin needs `claude` to install.
 - **Adding is idempotent.** Running it again rewrites mnemo's entry with the current path and
   changes nothing else.
-- **Every file is written atomically**, keeping the mode the file had and following a symlink rather
-  than replacing it: a config fed from a dotfiles repository keeps being fed from it, and a `0600`
-  file carrying provider keys does not become world-readable.
-- **Before each change, a copy is saved** next to the path given, as `<file>.mnemo-backup`, and it is
-  refreshed every time. The only thing it protects against is the edit mnemo is about to make; a
-  snapshot kept from the first run would have lost every change the person made since.
+- **A refusal exits 1** and says which tools nothing was written for:
+  `refused, so nothing was written for: codex`. The other tools in the same run may have been
+  written, and their lines above say so.
+- **Every file is written atomically**: to a temporary file beside it, flushed to disk, then renamed
+  over it. A temporary file that did not make it is removed.
+- **The mode the file had is kept**, whatever the umask, and a symlink is followed rather than
+  replaced — a dangling one too, whose target is created: a config fed from a dotfiles repository
+  keeps being fed from it, on a fresh machine as well, and a `0600` file carrying provider keys does
+  not become world-readable.
+- **Before each change, a copy is saved** next to the path given, as `<file>.mnemo-backup`. It is
+  the file as the person last left it:
+  - it is refreshed before a change when the file has been touched since mnemo last wrote it, because
+    a snapshot kept from the first run would have lost every change the person made since;
+  - it is kept when the file is still exactly what mnemo last wrote, because replacing it then would
+    put mnemo's own output in place of the only copy the person wrote — and the run that needs the
+    copy is usually the one after a change that went wrong.
+
+  Which of the two it is, is told by the modification time: after every write, mnemo gives the copy
+  the file's modification time, and a file whose time still matches its copy's has not been touched.
+  An edit made within the filesystem's clock tick of mnemo's write is not seen.
 
 ### Codex
 
@@ -53,10 +67,22 @@ add claude` warns when `mnemo` is not found there.
 - **Markers are matched as whole lines.** A comment that quotes a marker, or a string value
   containing one, is not a marker: treating it as one would cut out everything between it and the
   real end marker.
-- **A begin marker with no end marker** is reported as mnemo's own block having lost its end line,
-  not as somebody else's entry. **Two begin markers** are refused rather than guessed at.
+- **The block is found by one scan**, used by adding, removing and `mnemo run` alike: the first begin
+  line, the first end line after it, and mnemo's table `[mcp_servers.mnemo]` between them. Marker
+  lines with no `[mcp_servers.mnemo]` between them — inside a multi-line string, say — are not a
+  block.
+- **A begin line with no end line after it** is refused, adding and removing alike, and reported as
+  mnemo's own block having lost its end line or having been deleted with its first line left behind
+  — not as somebody else's entry. Ignoring it let the next block's end line close it, and a remove
+  took every table in between.
+- **Two begin lines** are refused, adding and removing alike, rather than guessed at. Every whole
+  begin line counts, including one inside a multi-line string.
 - **Removing is checked the same way adding is:** what would be left is parsed as TOML, and nothing
   is written if it does not parse.
+- **An inline `mcp_servers = { … }` at the top level** is refused: TOML closes an inline table where
+  its brace does, so a `[mcp_servers.mnemo]` after it is a file Codex will not start with. The
+  refusal says to add mnemo to that table by hand or to write the servers as tables. Dotted keys
+  (`mcp_servers.other.command = …`) are not refused: a table header may add to those.
 - **An entry mnemo did not write** is a table `mcp_servers.mnemo` outside the markers. Adding
   refuses, says where it is, and asks the user to remove it first.
 - **After editing**, the whole file is parsed as TOML. mnemo checks that `mcp_servers.mnemo.command`
@@ -78,7 +104,11 @@ add claude` warns when `mnemo` is not found there.
 
 - **A missing file** is created with `"$schema": "https://opencode.ai/config.json"` and the entry.
 - **An existing file** is edited with a JSON path setter that keeps the rest of the file's
-  formatting.
+  formatting. A value that already says what it should is not rewritten, so an entry laid out over
+  several lines stays as it is and counts as up to date. A missing one is added as the last member of
+  its object, indented like that object's members, in the order shown above.
+- **`enabled` is set only on a new entry.** Adding again changes nothing else, and an entry the
+  person turned off stays off.
 - **An entry mnemo did not write** is an `mcp.mnemo` whose `command` is not exactly a `mnemo`
   executable followed by `serve`. One carrying its own flags belongs to whoever wrote it. Adding
   refuses, and removing leaves it alone.
@@ -94,17 +124,28 @@ add claude` warns when `mnemo` is not found there.
 4. It runs `claude plugin install mnemo@mnemo`. A plugin that is already installed is updated
    instead.
 5. On any failure it shows the command's output and prints the two commands.
+6. It reads `claude plugin list --json` and takes the entry whose `id` is `mnemo@mnemo` — the
+   enabled one, when it is installed in more than one scope. The plain `claude plugin list` spreads
+   one plugin over several lines and is not read.
+7. A plugin that is installed but not `enabled` is refused, with `claude plugin enable
+   mnemo@mnemo` to run: a chat started then would not have mnemo.
 
-**`--path` names one file, so it needs one tool named.** With no tool, each of the three would write
-its own format into the same file and the next would refuse it.
+**`--path` names one file, so it needs one tool named**, for `add` and `remove` alike. With no tool,
+each of the three would write its own format into the same file. It is a usage error, and nothing is
+written.
 
 **An `mcpServers.mnemo` mnemo did not write is refused**, in the file route as much as the others: an
-`.mcp.json` is usually committed, so that entry is often a teammate's, with their own store.
+`.mcp.json` is usually committed, so that entry is often a teammate's, with their own store. mnemo's
+own is a `mnemo` executable with `args` exactly `["serve"]` and nothing in `env` but `MNEMO_TOOL`; an
+entry with any other variable — a `MNEMO_DIR` pointing at a team store — is somebody else's, and
+removing leaves it alone too.
 
 **After installing, the plugin's version is checked** against the binary's. A marketplace is a name,
 and a name can serve a different implementation than the one running; installing that and reporting
 success would hand a chat a mnemo that keeps its memory somewhere else. A mismatch is refused, says
-which version was installed, and gives the command to remove it.
+which version was installed, and gives the command to remove it. **A version that cannot be read** —
+the list fails, is not JSON, has no `mnemo@mnemo`, or gives it no version — is refused too, on a
+release build: saying added would be saying the plugin is this binary's without knowing.
 
 **A build from a working copy has no version to compare**, so nothing is refused — and the install
 says which plugin version it got anyway. It is the one case where somebody ends up with a plugin
@@ -134,8 +175,8 @@ The output says that this gives the tools only, without the monitor or the `/mne
 
 | Tool | Global | In the directory |
 |---|---|---|
-| Claude Code | `mnemo@mnemo` is installed and enabled | `.mcp.json` has `mcpServers.mnemo` |
-| Codex | the global file has the marked block | `.codex/config.toml` has `mcp_servers.mnemo` |
+| Claude Code | `claude plugin list --json` has `mnemo@mnemo` with `enabled: true` | `.mcp.json` has `mcpServers.mnemo` |
+| Codex | the global file has the marked block | `.codex/config.toml` has `mcp_servers.mnemo`, marked or not |
 | opencode | the global file has `mcp.mnemo` | `opencode.json` has `mcp.mnemo` |
 
 ## `mnemo run <tool> --name <name> [dir] [-- <tool arguments>]`
@@ -152,7 +193,9 @@ The output says that this gives the tools only, without the monitor or the `/mne
 7. **The address `<name>@<machine>`** must be free: in the local mailbox, or through the holder
    endpoint when connected. Otherwise it stops:
    `worker-api@laptop1 is already open in claude since 14:03. Close that chat, or pick another name.`
-8. **It sets `MNEMO_AGENT=<name>`** in the environment.
+8. **It sets `MNEMO_AGENT=<name>` and `MNEMO_TOOL=<tool>`** in the environment, replacing any already
+   there. Inside a chat both are set, and with two of a name the first one wins — in glibc, in Go and
+   in node — so appending gave a tool opened from a chat the chat's own name.
 9. **It opens the tool** in the directory with the arguments after `--`.
    - **Unix:** it changes directory and replaces its own process with the tool, so the terminal and
      signals go straight to the tool.

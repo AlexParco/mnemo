@@ -1,0 +1,16 @@
+Breaks: a symlink whose target does not exist yet is replaced by a regular file, so on a fresh machine the config is cut off from the dotfiles repository it is linked to.
+Must fail: go test ./internal/integration -run '^TestWritingFollowsALinkToAFileNotThereYet$'
+
+diff --git a/internal/integration/integration.go b/internal/integration/integration.go
+--- a/internal/integration/integration.go
++++ b/internal/integration/integration.go
+@@ -224,6 +224,9 @@
+ 		if err != nil || info.Mode()&os.ModeSymlink == 0 {
+ 			return path, nil
+ 		}
++		if _, err := os.Stat(path); err != nil {
++			return path, nil
++		}
+ 		link, err := os.Readlink(path)
+ 		if err != nil {
+ 			return "", fmt.Errorf("reading the link %s: %w", path, err)

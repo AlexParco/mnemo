@@ -1,0 +1,17 @@
+Breaks: the file is created with the mode it had but through the umask, so a strict umask narrows a 0644 config on the first edit.
+Must fail: go test ./internal/integration -run '^TestTheModeKeptIsNotTheUmasks$'
+
+diff --git a/internal/integration/integration.go b/internal/integration/integration.go
+--- a/internal/integration/integration.go
++++ b/internal/integration/integration.go
+@@ -196,9 +196,7 @@
+ 		return fmt.Errorf("writing next to %s: %w", path, err)
+ 	}
+ 	_, err = temp.Write(content)
+-	if err == nil {
+-		err = temp.Chmod(mode)
+-	}
++	_ = mode
+ 	if err == nil {
+ 		err = temp.Sync()
+ 	}

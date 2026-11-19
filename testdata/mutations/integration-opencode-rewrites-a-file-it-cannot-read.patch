@@ -2,18 +2,9 @@ Breaks: an opencode config with comments in it — which opencode accepts — is
 Must fail: go test ./internal/integration -run '^TestOpencode$'
 
 diff --git a/internal/integration/opencode.go b/internal/integration/opencode.go
-index ab41dea..b4e1e4b 100644
 --- a/internal/integration/opencode.go
 +++ b/internal/integration/opencode.go
-@@ -40,6 +40,7 @@ func AddOpencode(path, mnemo string) (Result, error) {
- 		"environment": map[string]string{"MNEMO_TOOL": "opencode"},
- 	}
- 	shown, err := json.MarshalIndent(map[string]any{"mcp": map[string]any{"mnemo": entry}}, "", "  ")
-+	_ = shown
- 	if err != nil {
- 		return result, err
- 	}
-@@ -59,14 +60,6 @@ func AddOpencode(path, mnemo string) (Result, error) {
+@@ -59,14 +59,7 @@
  		return result, nil
  	}
  
@@ -21,10 +12,11 @@ index ab41dea..b4e1e4b 100644
 -		// A file with comments, or JSON5. Rewriting it would destroy something
 -		// opencode accepts and mnemo does not understand.
 -		result.Outcome = Refused
--		result.Advice = "This file is not plain JSON, so mnemo left it alone. Add this by hand:\n" + string(shown)
+-		result.Advice = "This file is not plain JSON, so mnemo left it alone. Add this by hand:\n" + shown
 -		return result, nil
 -	}
 -
- 	if existing := gjson.Get(content, "mcp.mnemo"); existing.Exists() && !oursOpencode(existing, mnemo) {
++	_ = shown
+ 	existing := gjson.Get(content, "mcp.mnemo")
+ 	if existing.Exists() && !oursOpencode(existing, mnemo) {
  		result.Outcome = Refused
- 		result.Advice = "There is already an mcp.mnemo in this file that does not look like mnemo's.\n" +

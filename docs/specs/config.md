@@ -87,8 +87,9 @@ For every setting the first match wins:
 - `MNEMO_AUTOPUSH` is on for any non-empty value except `0`, `false` and `no`, compared
   case-insensitively. `MNEMO_AUTOPUSH=0` means off, which is the only reading of it a person
   ever intends.
-- `MNEMO_AGENT` and `MNEMO_TOOL` are never stored. `mnemo run` sets `MNEMO_AGENT`, and each
-  tool's MCP entry sets `MNEMO_TOOL`.
+- `MNEMO_AGENT` and `MNEMO_TOOL` are never stored. Each tool's MCP entry sets `MNEMO_TOOL`, and
+  `mnemo run` sets both, replacing any it inherited, so a tool opened from inside a chat does not
+  take the chat's name.
 
 ## Machine label
 

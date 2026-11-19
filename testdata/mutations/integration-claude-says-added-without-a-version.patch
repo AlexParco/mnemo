@@ -1,0 +1,15 @@
+Breaks: a release build that cannot read the installed plugin's version reports the plugin as added, so a different implementation from the marketplace is installed with nothing checked.
+Must fail: go test ./internal/integration -run '^TestClaudeReadsWhatThePluginListReallySays$'
+
+diff --git a/internal/integration/claude.go b/internal/integration/claude.go
+--- a/internal/integration/claude.go
++++ b/internal/integration/claude.go
+@@ -107,7 +107,7 @@
+ 	case err != nil || !plugin.found || (release && plugin.version == ""):
+ 		// Without the version there is nothing to compare, and saying added would
+ 		// be saying the plugin is this binary's without knowing.
+-		if !release {
++		if !release || true {
+ 			break
+ 		}
+ 		why := "claude plugin list --json does not show " + PluginRef

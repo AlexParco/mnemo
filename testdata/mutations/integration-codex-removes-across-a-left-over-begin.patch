@@ -1,0 +1,15 @@
+Breaks: removing cuts from a begin line somebody left behind to the end of the block added after it, so every table the person wrote in between is deleted.
+Must fail: go test ./internal/integration -run '^TestCodexALeftOverBeginLineIsNotStretchedOverTheFile$'
+
+diff --git a/internal/integration/codex.go b/internal/integration/codex.go
+--- a/internal/integration/codex.go
++++ b/internal/integration/codex.go
+@@ -97,7 +97,7 @@
+ 		return result, err
+ 	}
+ 	markers := scan(content)
+-	if problem := markers.problem(); problem != "" {
++	if problem := markers.problem(); problem != "" && false {
+ 		// Cutting on a guess is how a remove took the person's own tables with it.
+ 		result.Outcome, result.Advice = Refused, problem
+ 		return result, nil

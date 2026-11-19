@@ -1,0 +1,15 @@
+Breaks: a begin line left behind on its own is ignored, so adding appends a block after it and the person's own tables end up inside what mnemo takes for its block.
+Must fail: go test ./internal/integration -run '^TestCodexALeftOverBeginLineIsNotStretchedOverTheFile$'
+
+diff --git a/internal/integration/codex.go b/internal/integration/codex.go
+--- a/internal/integration/codex.go
++++ b/internal/integration/codex.go
+@@ -214,7 +214,7 @@
+ 		// between them.
+ 		return "This file has more than one `" + codexBegin + "` line. mnemo will not guess which block is " +
+ 			"its own.\nLeave one and run this again."
+-	case m.begins == 1 && m.end == -1:
++	case m.begins == 1 && m.end == -1 && false:
+ 		// Treating it as a foreign entry would tell the person mnemo did not
+ 		// write something mnemo wrote, for ever; ignoring it would let the next
+ 		// block's end marker close it.

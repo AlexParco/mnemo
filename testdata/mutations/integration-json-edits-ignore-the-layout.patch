@@ -1,0 +1,15 @@
+Breaks: a new JSON entry is squeezed onto the end of its object on one line, wherever the closing brace was, instead of going in laid out like the rest of the file.
+Must fail: go test ./internal/integration -run '^TestJSONEditsFollowTheFilesLayout$'
+
+diff --git a/internal/integration/integration.go b/internal/integration/integration.go
+--- a/internal/integration/integration.go
++++ b/internal/integration/integration.go
+@@ -275,7 +275,7 @@
+ 		var err error
+ 		switch {
+ 		case !current.Exists():
+-			content, err = insertJSON(content, s.path, s.value)
++			content, err = sjson.Set(content, s.path, s.value)
+ 		case !sameJSON(current, s.value):
+ 			content, err = sjson.Set(content, s.path, s.value)
+ 		}

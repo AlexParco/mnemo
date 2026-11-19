@@ -1,0 +1,15 @@
+Breaks: a value that already says what it should is set again, so an entry laid out over several lines is squeezed onto one and reported as added when it was up to date.
+Must fail: go test ./internal/integration -run '^TestJSONEditsFollowTheFilesLayout$'
+
+diff --git a/internal/integration/integration.go b/internal/integration/integration.go
+--- a/internal/integration/integration.go
++++ b/internal/integration/integration.go
+@@ -276,7 +276,7 @@
+ 		switch {
+ 		case !current.Exists():
+ 			content, err = insertJSON(content, s.path, s.value)
+-		case !sameJSON(current, s.value):
++		default:
+ 			content, err = sjson.Set(content, s.path, s.value)
+ 		}
+ 		if err != nil {

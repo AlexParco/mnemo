@@ -1,0 +1,15 @@
+Breaks: a plugin Claude Code has installed but disabled counts as registered, so mnemo run opens a chat with the plugin off and no memory at all.
+Must fail: go test ./internal/integration -run '^TestClaudeReadsWhatThePluginListReallySays$'
+
+diff --git a/internal/integration/claude.go b/internal/integration/claude.go
+--- a/internal/integration/claude.go
++++ b/internal/integration/claude.go
+@@ -282,7 +282,7 @@
+ 		run = claudeCommand
+ 	}
+ 	plugin, err := installedPlugin(run)
+-	return err == nil && plugin.enabled
++	return err == nil && plugin.found
+ }
+ 
+ // oursClaude reports whether an entry looks like one mnemo wrote: a mnemo

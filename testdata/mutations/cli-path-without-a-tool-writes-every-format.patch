@@ -1,0 +1,15 @@
+Breaks: --path with no tool named is accepted, so every tool writes its own format into the one file and the command reports the refusal of whichever came last.
+Must fail: go test ./internal/cli -run '^TestUsageErrorsHaveTheirOwnExitCode$' -count=1
+
+diff --git a/internal/cli/mcp.go b/internal/cli/mcp.go
+--- a/internal/cli/mcp.go
++++ b/internal/cli/mcp.go
+@@ -34,7 +34,7 @@
+ 	// --path writes one file, so it needs one tool: with none, each tool would
+ 	// write its own format into the file. Checked before anything else, because
+ 	// no tool named is exactly the case it is about.
+-	if path, _ := cmd.Flags().GetString("path"); path != "" && len(args) == 0 {
++	if path, _ := cmd.Flags().GetString("path"); path != "" && len(args) == 0 && false {
+ 		return usage("--path writes one tool's file, so name the tool: mnemo %s codex --path %s", cmd.Name(), path)
+ 	}
+ 	if len(args) == 0 {

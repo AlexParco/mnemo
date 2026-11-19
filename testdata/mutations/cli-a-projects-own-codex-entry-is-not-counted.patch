@@ -1,0 +1,15 @@
+Breaks: a project's own .codex/config.toml counts only with mnemo's markers in it, so a repository that declares mnemo for everybody who clones it is told mnemo is not registered.
+Must fail: go test ./internal/cli -run '^TestRunCountsAProjectsOwnCodexEntry$' -count=1
+
+diff --git a/internal/cli/run.go b/internal/cli/run.go
+--- a/internal/cli/run.go
++++ b/internal/cli/run.go
+@@ -201,7 +201,7 @@
+ 		}
+ 		// The project's own file counts with or without mnemo's markers: it was
+ 		// written by whoever set the repository up, not by mnemo mcp add.
+-		return integration.DeclaresCodex(filepath.Join(directory, ".codex", "config.toml"))
++		return integration.RegisteredCodex(filepath.Join(directory, ".codex", "config.toml"))
+ 	case "opencode":
+ 		if where, err := configFileFor(tool); err == nil && integration.RegisteredOpencode(where) {
+ 			return true

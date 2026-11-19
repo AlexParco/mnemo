@@ -1,0 +1,15 @@
+Breaks: mnemo run appends MNEMO_AGENT and MNEMO_TOOL to an environment that already has them, so a tool opened from inside a chat takes the chat's name and label, because the first copy wins.
+Must fail: go test ./internal/cli -run '^TestRunGivesTheToolItsOwnNameInsideAChat$' -count=1
+
+diff --git a/internal/cli/run.go b/internal/cli/run.go
+--- a/internal/cli/run.go
++++ b/internal/cli/run.go
+@@ -148,7 +148,7 @@
+ 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Opening %s as %s in %s.\n", tool, address, directory); err != nil {
+ 		return err
+ 	}
+-	return launch(directory, executable, toolArgs, append(without(os.Environ(), "MNEMO_AGENT", "MNEMO_TOOL"),
++	return launch(directory, executable, toolArgs, append(os.Environ(),
+ 		"MNEMO_AGENT="+name, "MNEMO_TOOL="+tool))
+ }
+ 
