@@ -1,0 +1,14 @@
+Breaks: A send to an address whose machine part is not a machine label — bob@Laptop1, bob@lap.top — is stored and told it will wait until somebody uses the address, but every reader skips a record whose to is not an address, so nobody ever reads it.
+Must fail: go test ./internal/mailbox -run '^TestAnAddressNobodyCouldReadIsRefused$' -count=1
+
+--- a/internal/mailbox/ops.go
++++ b/internal/mailbox/ops.go
+@@ -517,7 +517,7 @@
+ 		// The whole address, machine and all: a reader skips a record whose `to`
+ 		// is not one, so a message to `bob@Laptop1` would be stored, promised to
+ 		// wait, and never read by anybody.
+-		if !IsAddress(to) {
++		if address, machine, _ := strings.Cut(to, "@"); !IsName(address) || machine == "" {
+ 			return "", "", refuse("'%s' is not an address. They look like name@machine, and the name and the "+
+ 				"machine label are both lower-case letters, digits and dashes.", to)
+ 		}

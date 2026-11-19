@@ -1,0 +1,14 @@
+Breaks: The liveness check says no for a process that is running, as Signal(0) does for every process on Windows, so every local holder looks dead and a second chat opened with the same name takes the first one's name and its mail.
+Must fail: go test ./internal/mailbox -run '^TestTheLivenessCheckSeesARealProcess$' -count=1
+
+--- a/internal/mailbox/alive_unix.go
++++ b/internal/mailbox/alive_unix.go
+@@ -22,8 +22,5 @@
+ 		return false
+ 	}
+ 	err = process.Signal(syscall.Signal(0))
+-	if err == nil {
+-		return true
+-	}
+ 	return err == os.ErrPermission || err == syscall.EPERM
+ }

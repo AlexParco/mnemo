@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -421,10 +420,15 @@ func (m *Mailbox) operate(ctx context.Context, caller Caller, fn func(*State, []
 		if err != nil {
 			return err
 		}
-		if pruned, did := m.prune(state, current, now); did {
-			if err := m.rewriteLog(pruned); err != nil {
-				return err
+		if pruned, ran, dropped := m.prune(state, current, now); ran {
+			if dropped {
+				if err := m.rewriteLog(pruned); err != nil {
+					return err
+				}
 			}
+			// Whether or not anything went: a prune that found nothing to drop
+			// is still the day's prune, and recording only the ones that dropped
+			// something scanned the whole log on every operation.
 			state.PrunedAt = now
 		}
 		return m.saveState(state)
@@ -454,9 +458,11 @@ func (m *Mailbox) tellable(state *State, caller Caller) string {
 // A message is only removed when everyone who was going to read it has: a
 // message nobody has read is never removed, however old, because the agent it
 // was for may simply not have been opened since.
-func (m *Mailbox) prune(state *State, messages []Message, now time.Time) ([]Message, bool) {
+//
+// It reports whether it ran and whether it dropped anything.
+func (m *Mailbox) prune(state *State, messages []Message, now time.Time) ([]Message, bool, bool) {
 	if len(messages) == 0 || now.Sub(state.PrunedAt) < 24*time.Hour {
-		return nil, false
+		return nil, false, false
 	}
 	cutoff := now.Add(-Retention)
 	kept := make([]Message, 0, len(messages))
@@ -473,7 +479,7 @@ func (m *Mailbox) prune(state *State, messages []Message, now time.Time) ([]Mess
 		}
 		kept = append(kept, message)
 	}
-	return kept, dropped > 0
+	return kept, true, dropped > 0
 }
 
 // addressed reports whether any message in the log was sent to one address.
@@ -500,17 +506,20 @@ func (m *Mailbox) resolve(state *State, caller Caller, to string) (string, strin
 	}
 
 	if isGroup(to) {
-		group := strings.ToLower(to)
-		if group == "@all" || slices.Contains(Tools, strings.TrimPrefix(group, "@")) {
+		if group := strings.ToLower(to); knownGroup(group) {
 			return group, "", nil
 		}
 		return "", "", refuse("'%s' is not a group. The groups are @all, %s.", to,
 			"@"+strings.Join(Tools, ", @"))
 	}
 
-	if address, machine, split := strings.Cut(to, "@"); split {
-		if !IsName(address) || machine == "" {
-			return "", "", refuse("'%s' is not an address. They look like name@machine.", to)
+	if strings.Contains(to, "@") {
+		// The whole address, machine and all: a reader skips a record whose `to`
+		// is not one, so a message to `bob@Laptop1` would be stored, promised to
+		// wait, and never read by anybody.
+		if !IsAddress(to) {
+			return "", "", refuse("'%s' is not an address. They look like name@machine, and the name and the "+
+				"machine label are both lower-case letters, digits and dashes.", to)
 		}
 		if to == caller.Address() {
 			return "", "", refuse("That is you. A message to yourself would only come back.")

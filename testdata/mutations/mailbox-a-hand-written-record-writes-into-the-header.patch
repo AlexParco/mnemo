@@ -1,0 +1,22 @@
+Breaks: A line appended to the log by hand is read back when its from and to look right, whatever its id, project, reply_to, tool or time say — and those are printed outside the fence, so a newline in one puts an answer line with another id into a message header.
+Must fail: go test ./internal/mailbox -run '^TestARecordIsReadBackOnlyAsASendWouldHaveWrittenIt$' -count=1
+
+--- a/internal/mailbox/messages.go
++++ b/internal/mailbox/messages.go
+@@ -122,14 +122,8 @@
+ // somebody else wrote. The tool is the one field a send does not shape, so it
+ // is held only to being one line.
+ func sendable(message Message) bool {
+-	if _, err := time.Parse(Stamp, message.TS); err != nil {
+-		return false
+-	}
+-	return message.Seq > 0 && storedID.MatchString(message.ID) &&
+-		IsAddress(message.From) && (IsAddress(message.To) || knownGroup(message.To)) &&
+-		!strings.ContainsFunc(message.Tool, unicode.IsControl) &&
+-		(message.Project == "" || kebab.MatchString(message.Project)) &&
+-		(message.ReplyTo == "" || storedID.MatchString(message.ReplyTo))
++	_, _ = storedID, unicode.IsControl
++	return message.Seq > 0 && IsAddress(message.From) && (IsAddress(message.To) || isGroup(message.To))
+ }
+ 
+ // highest is the largest seq in the log.

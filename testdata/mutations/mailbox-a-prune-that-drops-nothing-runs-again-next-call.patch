@@ -1,0 +1,18 @@
+Breaks: A prune that finds nothing old enough to drop is not recorded, so on a mailbox with nothing past its retention the whole log is scanned for a prune on every operation instead of once a day.
+Must fail: go test ./internal/mailbox -run '^TestAPruneThatDropsNothingIsStillTheDaysPrune$' -count=1
+
+--- a/internal/mailbox/ops.go
++++ b/internal/mailbox/ops.go
+@@ -425,11 +425,11 @@
+ 				if err := m.rewriteLog(pruned); err != nil {
+ 					return err
+ 				}
++				state.PrunedAt = now
+ 			}
+ 			// Whether or not anything went: a prune that found nothing to drop
+ 			// is still the day's prune, and recording only the ones that dropped
+ 			// something scanned the whole log on every operation.
+-			state.PrunedAt = now
+ 		}
+ 		return m.saveState(state)
+ 	})

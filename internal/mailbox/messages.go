@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Message is one message, as it is stored: one JSON object per line.
@@ -92,15 +95,10 @@ func (m *Mailbox) readLog() ([]Message, error) {
 			continue
 		}
 		var message Message
-		if err := json.Unmarshal([]byte(line), &message); err != nil || message.Seq <= 0 {
+		if err := json.Unmarshal([]byte(line), &message); err != nil {
 			continue
 		}
-		// A record is checked as well as parsed. Every agent on the machine runs
-		// as the owner of the mailbox directory, so a line can be appended
-		// without going through a send — and a `from` or a `to` with a newline
-		// in it writes a line of mnemo's own into a message header or into a
-		// notification. What is read back is what a send could have written.
-		if !IsAddress(message.From) || !(IsAddress(message.To) || isGroup(message.To)) {
+		if !sendable(message) {
 			continue
 		}
 		messages = append(messages, message)
@@ -109,6 +107,29 @@ func (m *Mailbox) readLog() ([]Message, error) {
 		return nil, fmt.Errorf("reading %s: %w", m.logPath(), err)
 	}
 	return messages, nil
+}
+
+// storedID is the shape newID gives: `m`, then base 36, then hex.
+var storedID = regexp.MustCompile(`^m[0-9a-z]+$`)
+
+// sendable reports whether a record is one a send or a reply could have written.
+//
+// A record is checked as well as parsed. Every agent on the machine runs as the
+// owner of the mailbox directory, so a line can be appended without going
+// through a send — and every field but the body is printed outside the fence:
+// in a message header, in the answer line, in a notification. A `to`, a
+// `project` or an `id` with a newline in it is a line of mnemo's own that
+// somebody else wrote. The tool is the one field a send does not shape, so it
+// is held only to being one line.
+func sendable(message Message) bool {
+	if _, err := time.Parse(Stamp, message.TS); err != nil {
+		return false
+	}
+	return message.Seq > 0 && storedID.MatchString(message.ID) &&
+		IsAddress(message.From) && (IsAddress(message.To) || knownGroup(message.To)) &&
+		!strings.ContainsFunc(message.Tool, unicode.IsControl) &&
+		(message.Project == "" || kebab.MatchString(message.Project)) &&
+		(message.ReplyTo == "" || storedID.MatchString(message.ReplyTo))
 }
 
 // highest is the largest seq in the log.
@@ -238,6 +259,12 @@ func Names(values []string) string {
 
 // isGroup reports whether an address is a group rather than one agent.
 func isGroup(to string) bool { return strings.HasPrefix(to, "@") }
+
+// knownGroup reports whether an address is one of the groups: @all, or a tool.
+func knownGroup(to string) bool {
+	tool, ok := strings.CutPrefix(to, "@")
+	return ok && (tool == "all" || slices.Contains(Tools, tool))
+}
 
 // unread are the messages an address has not seen, in seq order.
 func unread(messages []Message, address string, entry *Address) []Message {
