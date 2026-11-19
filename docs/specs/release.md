@@ -7,7 +7,9 @@
   version has been used across machines for a while.
 - **The HTTP `api` number** is separate from the version. It changes only when the interface in
   [remote.md](remote.md) changes incompatibly. Server and clients must have the same `api`.
-- **The plugin's version** in `plugin.json` equals the release version. The release process sets it.
+- **The plugin's version** in `plugin.json` equals the release version. Nothing in the repository
+  sets it; the release workflow checks it, and a tag that differs from `plugin.json` stops before
+  anything is built.
 
 ## Build
 
@@ -19,6 +21,11 @@
 - **`checksums.txt`** with SHA-256 of every archive.
 - **A GitHub Actions workflow** on each tag runs the full test suite, then GoReleaser, which
   publishes the release.
+- **GoReleaser builds the tag's `go.mod` as it is**, with no `go mod tidy` first; the test workflow
+  fails a `go.mod` that is not tidy instead.
+- **The test workflow builds a snapshot** with the same configuration on every push, and checks the
+  archive names and `checksums.txt` against what `mnemo update` and `install.sh` ask for, so the
+  first run of GoReleaser is not the release.
 
 ## Install scripts
 
@@ -35,8 +42,12 @@ curl -fsSL https://raw.githubusercontent.com/AlexParco/mnemo/main/install.sh | s
 3. Download the archive and `checksums.txt`, and verify the archive with `sha256sum` or
    `shasum -a 256`. A mismatch stops the script, and nothing is installed.
 4. Install the binary to `$MNEMO_INSTALL_DIR`, else `~/.local/bin/mnemo`, with mode `0755`. No sudo.
-5. When that directory is not on the PATH, print the line to add to the shell's startup file.
+5. When that directory is not on the PATH, print the line to add to the shell's startup file. When
+   it is, but another `mnemo` comes first on the PATH, name the one that runs.
 6. Print the next step: `mnemo mcp add`.
+
+`scripts/test-install.sh` runs it against a fake release on disk; see
+[testing.md](testing.md#config-and-release).
 
 ### `install.ps1`, for Windows
 
@@ -44,13 +55,28 @@ curl -fsSL https://raw.githubusercontent.com/AlexParco/mnemo/main/install.sh | s
 irm https://raw.githubusercontent.com/AlexParco/mnemo/main/install.ps1 | iex
 ```
 
-It follows the same steps with `Get-FileHash`. It installs to `%USERPROFILE%\.local\bin\mnemo.exe`,
-and prints the command that adds that directory to the user's PATH when it is missing.
+It follows the same steps with `Get-FileHash`. It installs to `%USERPROFILE%\.local\bin\mnemo.exe`.
+When that directory is missing from the PATH, it prints the command that prepends it to the user's
+own `Path` and nothing else:
+
+```
+[Environment]::SetEnvironmentVariable('Path', '<dir>;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')
+```
+
+Never `setx PATH "<dir>;%PATH%"`: `setx` cuts the value at 1024 characters, and `%PATH%` is the
+system's and the user's joined, so following that advice can destroy the user's PATH. When the
+directory is on the PATH but another `mnemo.exe` comes first, it names the one that runs.
+
+The whole script runs inside one script block, because `irm | iex` runs it in the user's own
+session, and the strict mode and error preference it sets would otherwise stay set there.
 
 ### Other channels
 
-`go install github.com/AlexParco/mnemo/cmd/mnemo@latest` works from the first release. Homebrew,
-Scoop and Winget come later, from the same GoReleaser configuration.
+`go install github.com/AlexParco/mnemo/cmd/mnemo@latest` works from the first release. Such a build
+has no `-ldflags`, so its version is the module version Go records, without its `v`; its commit and
+date are unknown, because the module cache keeps no history. A build from a working copy says `dev`,
+even checked out at a tag, and so does `go install` of a commit rather than a tag. Homebrew, Scoop
+and Winget come later, from the same GoReleaser configuration.
 
 ## `mnemo version`
 

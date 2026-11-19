@@ -1,0 +1,101 @@
+# On every push and pull request: vet, the whole suite, the installer, the
+# negative controls (docs/specs/testing.md, "Negative controls"), and a
+# snapshot of the release.
+#
+# The spec asks for the controls on any change to a package they cover. They
+# cover most of internal/, so this runs all of them on every push and pull
+# request rather than keeping a path filter that would drift from the patches.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: vet
+        run: go vet ./...
+
+      # The release builds from the tag's go.mod as it is, so it has to be tidy.
+      - name: go.mod is tidy
+        run: go mod tidy -diff
+
+      # The tests and the controls run with no git configuration at all, as on
+      # a machine that has never set any: tests that leaned on the developer's
+      # init.defaultBranch passed on every laptop and failed on a fresh one.
+      # Per step, because actions/checkout writes a global config of its own.
+      - name: The whole suite
+        run: go test -race ./...
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+
+      - name: install.sh
+        run: bash scripts/test-install.sh
+
+      - name: No mutation is in the code
+        run: bash scripts/mutate.sh --reverse
+
+      - name: The negative controls
+        run: bash scripts/mutate.sh -j 4
+        env:
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_CONFIG_NOSYSTEM: "1"
+
+  # GoReleaser would otherwise run for the first time on the real tag. This
+  # builds everything a release builds, publishes nothing, and checks that the
+  # files are the ones `mnemo update` and install.sh ask for: the names
+  # internal/selfupdate's archiveName writes, and checksums.txt beside them.
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # The same action and version as release.yml.
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean
+
+      - name: The archives are the ones mnemo update and install.sh ask for
+        run: |
+          set -eu
+          version=$(jq -r .version dist/metadata.json)
+          echo "snapshot version $version"
+          for os in linux darwin windows; do
+            for arch in amd64 arm64; do
+              ext=tar.gz
+              [ $os = windows ] && ext=zip
+              name=mnemo_${version}_${os}_${arch}.$ext
+              test -f "dist/$name" || { echo "dist/$name is missing" >&2; ls dist >&2; exit 1; }
+              grep -Eq "^[0-9a-f]{64}  $name\$" dist/checksums.txt ||
+                { echo "checksums.txt does not list $name" >&2; cat dist/checksums.txt >&2; exit 1; }
+            done
+          done
+          unzip -l "dist/mnemo_${version}_windows_amd64.zip" | grep -Eq ' mnemo\.exe$'
+
+          # install.sh against the real archives, laid out as a release is.
+          mkdir -p "$RUNNER_TEMP/release/v$version"
+          cp dist/*.tar.gz dist/checksums.txt "$RUNNER_TEMP/release/v$version/"
+          MNEMO_VERSION=$version MNEMO_BASE_URL="file://$RUNNER_TEMP/release" MNEMO_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/mnemo" version | tee /dev/stderr | grep -q "^mnemo $version (commit "

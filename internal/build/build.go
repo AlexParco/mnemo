@@ -8,7 +8,12 @@
 // than one per package.
 package build
 
-import "fmt"
+import (
+	"fmt"
+	"regexp"
+	"runtime/debug"
+	"strings"
+)
 
 // Version, Commit and Date are set at build time with -ldflags. A build from a
 // working copy says so rather than claiming a release it is not.
@@ -17,6 +22,39 @@ var (
 	Commit  = "none"
 	Date    = "unknown"
 )
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		Version = fromModule(Version, info)
+	}
+}
+
+// release is a release tag and nothing else: not a pseudo-version, whose
+// pre-release part carries a hyphen of its own, and nothing with build
+// metadata, such as +dirty.
+var release = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$`)
+
+// fromModule is the version of a build that had no -ldflags but was still made
+// from a release: `go install github.com/AlexParco/mnemo/cmd/mnemo@v0.5.0`
+// builds the module at that tag, and Go records the tag. Without this such a
+// binary says "dev", and `mnemo update` can never tell it is current.
+//
+// A build from a working copy stays "dev" even when Go names a version for it,
+// which it does from the tags of the checkout: that build is whatever is in the
+// files, not the release. It is told apart by the vcs settings Go records only
+// for a working copy; a module downloaded to be installed has none. Its commit
+// and date stay unknown: the module cache does not keep them.
+func fromModule(version string, info *debug.BuildInfo) string {
+	if version != "dev" || !release.MatchString(info.Main.Version) {
+		return version
+	}
+	for _, setting := range info.Settings {
+		if strings.HasPrefix(setting.Key, "vcs") {
+			return version
+		}
+	}
+	return strings.TrimPrefix(info.Main.Version, "v")
+}
 
 // API is the version of the HTTP interface and the relay that speaks to it.
 //

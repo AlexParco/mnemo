@@ -1,0 +1,83 @@
+# What this file publishes is what internal/selfupdate downloads, so the two
+# have to agree exactly. `mnemo update` asks GitHub for
+#   <tag>/mnemo_<version>_<goos>_<goarch>.tar.gz   (.zip on Windows)
+#   <tag>/checksums.txt
+# and takes the binary out of the archive by its base name. Every template here
+# that looks cosmetic is one of those names: the version without its v, the Go
+# names for the operating system and the architecture - `darwin`, not `macOS` -
+# and a checksum file called checksums.txt and nothing else.
+version: 2
+
+project_name: mnemo
+
+# No `go mod tidy` before the build: it would build from a go.mod that is not
+# the tag's. test.yml fails a go.mod that is not tidy instead.
+
+builds:
+  - id: mnemo
+    main: ./cmd/mnemo
+    binary: mnemo
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    # The three values internal/build declares. They are set from one place, so
+    # the version printed, the version /v1/health answers and the version
+    # `mnemo update` compares against are the same string.
+    ldflags:
+      - -s -w
+      - -X github.com/AlexParco/mnemo/internal/build.Version={{ .Version }}
+      - -X github.com/AlexParco/mnemo/internal/build.Commit={{ .ShortCommit }}
+      - -X github.com/AlexParco/mnemo/internal/build.Date={{ time "2006-01-02" }}
+
+archives:
+  - id: mnemo
+    ids: [mnemo]
+    # No v, because selfupdate's archiveName writes none.
+    name_template: "mnemo_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  # selfupdate fetches this exact name beside the archive.
+  name_template: checksums.txt
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-dev"
+
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  draft: false
+  prerelease: auto
+  footer: |
+    ## Install
+
+    Linux and macOS:
+
+    ```
+    curl -fsSL https://raw.githubusercontent.com/AlexParco/mnemo/main/install.sh | sh
+    ```
+
+    Windows:
+
+    ```
+    irm https://raw.githubusercontent.com/AlexParco/mnemo/main/install.ps1 | iex
+    ```
+
+    Already running mnemo: `mnemo update`.
