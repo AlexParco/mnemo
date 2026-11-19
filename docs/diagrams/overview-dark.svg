@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="overview-dark-title overview-dark-desc" id="overview-dark-root">
+        <title id="overview-dark-title">How mnemo works</title>
+        <desc id="overview-dark-desc">Coding agents on one machine share a git-backed memory store and a mailbox through mnemo's MCP server; a git hub carries the store to the user's other machines.</desc>
+        <defs>
+      <style>#overview-dark-root { --color-paper:   #2d3142;
+      --color-ink:     #f5f5f5;
+      --color-muted:   #bfc0c0;
+      --color-accent:  #f08a59;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #overview-dark-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #overview-dark-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#overview-dark-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="overview-dark-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bfc0c0"/></marker>
+          <marker id="overview-dark-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#f08a59"/></marker>
+          <marker id="overview-dark-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#739fdf"/></marker>
+          <marker id="overview-dark-arrow-link-start" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto-start-reverse"><polygon points="0 0, 8 3, 0 6" fill="#739fdf"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#2d3142"/>
+
+        <!-- Zone: this machine (drawn first) -->
+        <rect x="40" y="56" width="880" height="296" rx="8" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="56" y="60" width="88" height="12" rx="2" fill="#2d3142"/>
+        <text x="100" y="69" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">THIS MACHINE</text>
+
+        <!-- Arrows (behind nodes) -->
+        <line x1="264" y1="204" x2="360" y2="204" stroke="#f08a59" stroke-width="1.4" marker-end="url(#overview-dark-arrow-accent)"/>
+        <path d="M 520,192 H 608 Q 616,192 616,184 V 136 Q 616,128 624,128 H 656" fill="none" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#overview-dark-arrow)"/>
+        <path d="M 520,216 H 608 Q 616,216 616,224 V 272 Q 616,280 624,280 H 656" fill="none" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#overview-dark-arrow)"/>
+        <line x1="776" y1="320" x2="776" y2="412" stroke="#739fdf" stroke-width="1" stroke-dasharray="4,3" marker-start="url(#overview-dark-arrow-link-start)" marker-end="url(#overview-dark-arrow-link)"/>
+        <line x1="656" y1="444" x2="560" y2="444" stroke="#739fdf" stroke-width="1" stroke-dasharray="4,3" marker-start="url(#overview-dark-arrow-link-start)" marker-end="url(#overview-dark-arrow-link)"/>
+
+        <!-- Arrow labels -->
+
+        <rect x="280" y="184" width="64" height="12" rx="2" fill="#2d3142"/>
+        <text x="312" y="193" fill="#f08a59" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">MCP TOOLS</text>
+
+        <rect x="528" y="172" width="72" height="12" rx="2" fill="#2d3142"/>
+        <text x="564" y="181" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SEND / READ</text>
+
+        <rect x="524" y="224" width="80" height="12" rx="2" fill="#2d3142"/>
+        <text x="564" y="233" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">READ / WRITE</text>
+
+        <rect x="784" y="360" width="72" height="12" rx="2" fill="#2d3142"/>
+        <text x="820" y="369" fill="#739fdf" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PUSH / PULL</text>
+
+        <rect x="572" y="424" width="72" height="12" rx="2" fill="#2d3142"/>
+        <text x="608" y="433" fill="#739fdf" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PUSH / PULL</text>
+
+        <!-- Annotation callout -->
+        <text x="64" y="292" fill="#f5f5f5" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">Plain Markdown files in git:</text>
+        <text x="64" y="310" fill="#f5f5f5" font-size="14" font-style="italic" font-family="'Instrument Serif', 'Noto Serif', serif">readable and editable without mnemo.</text>
+        <path d="M 376,302 Q 512,326 648,304" fill="none" stroke="#f5f5f5" stroke-width="1" stroke-dasharray="4,3" stroke-opacity="0.40"/>
+        <circle cx="650" cy="304" r="2" fill="#f5f5f5"/>
+
+        <!-- Nodes -->
+
+        <rect x="64" y="172" width="200" height="64" rx="6" fill="#2d3142"/>
+        <rect x="64" y="172" width="200" height="64" rx="6" fill="#bfc0c0" stroke="#949eb2" stroke-width="1" fill-opacity="0.10"/>
+        <rect x="72" y="178" width="48" height="12" rx="2" fill="none" stroke="#949eb2" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="96" y="187" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">AGENTS</text>
+        <text x="164" y="206" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Coding agents</text>
+        <text x="164" y="222" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Claude Code · Codex · opencode</text>
+
+        <rect x="360" y="172" width="160" height="64" rx="6" fill="#2d3142"/>
+        <rect x="360" y="172" width="160" height="64" rx="6" fill="#f08a59" stroke="#f08a59" stroke-width="1" fill-opacity="0.10"/>
+        <rect x="368" y="178" width="32" height="12" rx="2" fill="none" stroke="#f08a59" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="384" y="187" fill="#f08a59" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">MCP</text>
+        <text x="440" y="206" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">mnemo serve</text>
+        <text x="440" y="222" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">MCP server · stdio</text>
+
+        <rect x="656" y="96" width="240" height="64" rx="6" fill="#2d3142"/>
+        <rect x="656" y="96" width="240" height="64" rx="6" fill="#f5f5f5" stroke="#bfc0c0" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="664" y="102" width="44" height="12" rx="2" fill="none" stroke="#bfc0c0" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="686" y="111" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STATE</text>
+        <text x="776" y="130" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Mailbox</text>
+        <text x="776" y="146" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">~/.local/state/mnemo/mailbox</text>
+
+        <rect x="656" y="240" width="240" height="80" rx="6" fill="#2d3142"/>
+        <rect x="656" y="240" width="240" height="80" rx="6" fill="#f5f5f5" stroke="#bfc0c0" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="664" y="246" width="32" height="12" rx="2" fill="none" stroke="#bfc0c0" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="680" y="255" fill="#bfc0c0" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GIT</text>
+        <text x="776" y="276" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Store</text>
+        <text x="776" y="292" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">~/.local/share/mnemo</text>
+        <text x="776" y="306" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Markdown · projects/ memories/ shared/</text>
+
+        <rect x="656" y="412" width="240" height="64" rx="6" fill="#2d3142"/>
+        <rect x="656" y="412" width="240" height="64" rx="6" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <rect x="664" y="418" width="32" height="12" rx="2" fill="none" stroke="#f5f5f5" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="680" y="427" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="776" y="446" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Git hub</text>
+        <text x="776" y="462" fill="#bfc0c0" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">store.remote</text>
+
+        <rect x="360" y="412" width="200" height="64" rx="6" fill="#2d3142"/>
+        <rect x="360" y="412" width="200" height="64" rx="6" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <rect x="368" y="418" width="32" height="12" rx="2" fill="none" stroke="#f5f5f5" stroke-width="0.8" stroke-opacity="0.22"/>
+        <text x="384" y="427" fill="#949eb2" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">EXT</text>
+        <text x="460" y="452" fill="#f5f5f5" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Your other machines</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="524" x2="920" y2="524" stroke="#f5f5f5" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="540" fill="#bfc0c0" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+        <rect x="40" y="556" width="14" height="10" rx="2" fill="#f08a59" stroke="#f08a59" stroke-width="1" fill-opacity="0.10"/>
+        <text x="60" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Focal</text>
+        <rect x="120" y="556" width="14" height="10" rx="2" fill="#bfc0c0" stroke="#949eb2" stroke-width="1" fill-opacity="0.10"/>
+        <text x="140" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Agent</text>
+        <rect x="200" y="556" width="14" height="10" rx="2" fill="#f5f5f5" stroke="#bfc0c0" stroke-width="1" fill-opacity="0.05"/>
+        <text x="220" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Local files</text>
+        <rect x="304" y="556" width="14" height="10" rx="2" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="324" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Off this machine</text>
+        <line x1="436" y1="561" x2="464" y2="561" stroke="#f08a59" stroke-width="1.4" marker-end="url(#overview-dark-arrow-accent)"/>
+        <text x="472" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">MCP tool calls</text>
+        <line x1="572" y1="561" x2="600" y2="561" stroke="#bfc0c0" stroke-width="1.2" marker-end="url(#overview-dark-arrow)"/>
+        <text x="608" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">File access</text>
+        <line x1="696" y1="561" x2="724" y2="561" stroke="#739fdf" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#overview-dark-arrow-link)"/>
+        <text x="732" y="564" fill="#bfc0c0" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Git sync when you push / pull</text>
+      </svg>

@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-title session-desc" id="session-root">
+        <title id="session-title">A working session</title>
+        <desc id="session-desc">A chat loads a project's context, works, saves decisions and pending tasks, commits once, and pushes so the next session, on any machine, starts from there.</desc>
+        <defs>
+      <style>#session-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #session-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #session-root .diagram-container { width: 100%; overflow-x: auto; }
+      #session-root .ring { fill: none; }
+      #session-root .spoke { fill: none; }
+      @media print {
+#session-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="session-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="session-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="session-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+          <marker id="session-arrow-soft" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5a6580"/></marker>
+        </defs>
+        <rect width="960" height="600" fill="#f5f5f5"/>
+
+        <!-- Solid clockwise ring: six arcs on one r=200 circle around the store. -->
+        <path class="ring" d="M572.000 94.416 A200 200 0 0 1 629.458 139.101" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+        <path class="ring" d="M668.085 204.000 A200 200 0 0 1 668.490 338.870" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+        <path class="ring" d="M630.253 404.000 A200 200 0 0 1 573.064 449.029" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+        <path class="ring" d="M388.000 449.584 A200 200 0 0 1 330.542 404.899" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+        <path class="ring" d="M291.915 340.000 A200 200 0 0 1 291.510 205.130" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+        <path class="ring" d="M329.747 140.000 A200 200 0 0 1 386.936 94.971" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+
+        <!-- Dashed write-backs into the store: Save, Commit, Sync. -->
+        <path class="spoke" d="M597.779 340 L547.55 311" fill="none" stroke="#5a6580" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#session-arrow-soft)"/>
+        <path class="spoke" d="M480 440 V314" fill="none" stroke="#5a6580" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#session-arrow-soft)"/>
+        <path class="spoke" d="M362.221 204 L412.45 233" fill="none" stroke="#5a6580" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#session-arrow-soft)"/>
+
+        <!-- Stations -->
+        <rect x="388" y="40" width="184" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="388" y="40" width="184" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+        <text x="480" y="60" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Load</text>
+        <text x="480" y="76" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_load_project</text>
+        <text x="480" y="91" fill="#5a6580" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">index · memories · resume</text>
+        <rect x="560" y="140" width="184" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="560" y="140" width="184" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+        <text x="652" y="160" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Work</text>
+        <text x="652" y="176" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_search_memories</text>
+        <text x="652" y="191" fill="#5a6580" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">the agent works, may search</text>
+        <rect x="560" y="340" width="184" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="560" y="340" width="184" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+        <text x="652" y="360" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Save</text>
+        <text x="652" y="376" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_write_memory</text>
+        <text x="652" y="391" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_write_pending</text>
+        <rect x="388" y="440" width="184" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="388" y="440" width="184" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+        <text x="480" y="460" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Commit</text>
+        <text x="480" y="476" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_commit</text>
+        <text x="480" y="491" fill="#5a6580" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">one commit per session, local</text>
+        <rect x="216" y="340" width="184" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="216" y="340" width="184" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+        <text x="308" y="360" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Push</text>
+        <text x="308" y="376" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_push</text>
+        <text x="308" y="391" fill="#5a6580" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">to hub · asks unless autopush</text>
+        <rect x="216" y="140" width="184" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="216" y="140" width="184" height="64" rx="6" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+        <text x="308" y="160" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Sync</text>
+        <text x="308" y="176" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">mnemo_sync</text>
+        <text x="308" y="191" fill="#5a6580" font-size="9" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">pull --rebase, agent merges</text>
+
+        <!-- The one accumulating hub: the store (focal). -->
+        <rect x="400" y="236" width="160" height="72" rx="8" fill="#bf4520"/>
+        <text x="480" y="274" fill="#f5f5f5" font-size="16" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Store</text>
+        <text x="480" y="292" fill="#f5f5f5" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Markdown in git</text>
+
+        <!-- Callouts (margin asides) -->
+        <text x="224" y="268" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">next session,</text>
+        <text x="224" y="286" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="end">maybe another machine</text>
+        <path d="M232 272 L276 272" fill="none" stroke="#2d3142" stroke-width="1" stroke-dasharray="4,3" stroke-opacity="0.40"/>
+        <circle cx="280" cy="272" r="2" fill="#2d3142"/>
+        <path d="M696 446 L696 408" fill="none" stroke="#2d3142" stroke-width="1" stroke-dasharray="4,3" stroke-opacity="0.40"/>
+        <circle cx="696" cy="404" r="2" fill="#2d3142"/>
+        <text x="616" y="464" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif">A secret is refused when it is written,</text>
+        <text x="616" y="482" fill="#2d3142" font-size="14" font-style="italic" font-family="'Instrument Serif', serif">and scanned again before a push.</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="548" x2="920" y2="548" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="576" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+        <line x1="132" y1="573" x2="168" y2="573" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#session-arrow)"/>
+        <text x="180" y="576" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">NEXT STEP</text>
+        <line class="spoke" x1="292" y1="573" x2="328" y2="573" stroke="#5a6580" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#session-arrow-soft)"/>
+        <text x="340" y="576" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.06em">WRITES INTO THE STORE</text>
+      </svg>
