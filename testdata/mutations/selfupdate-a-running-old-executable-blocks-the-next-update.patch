@@ -1,0 +1,15 @@
+Breaks: a second Windows update renames over the .old a chat is still running, and fails.
+Must fail: go test ./internal/selfupdate -run '^TestAnOldExecutableStillRunningIsLeftAloneAndTheNextGoesAsideBesideIt$'
+
+diff --git a/internal/selfupdate/replace.go b/internal/selfupdate/replace.go
+--- a/internal/selfupdate/replace.go
++++ b/internal/selfupdate/replace.go
+@@ -56,7 +56,7 @@
+ 		// goes aside under a name of its own, which the cleanup finds as well.
+ 		aside := executable + oldSuffix
+ 		if err := os.Remove(aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+-			aside += "-" + randomHex()
++			_ = randomHex
+ 		}
+ 		if err := rename(executable, aside); err != nil {
+ 			os.Remove(temporary)

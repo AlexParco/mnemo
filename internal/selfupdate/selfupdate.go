@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -113,11 +114,6 @@ type Result struct {
 	UpToDate bool
 	// Executable is the file that was replaced.
 	Executable string
-	// Restarted and PluginUpdated record the steps after the replacement, each
-	// of which only ran when the caller gave the function for it.
-	ServiceRestarted bool
-	TunnelRestarted  bool
-	PluginUpdated    bool
 	// Trouble is what went wrong after the new binary was already in place. It
 	// is not an error, because by then the update has happened and saying it
 	// failed would be a lie; it is the list of things the person has to finish
@@ -150,6 +146,13 @@ func Update(ctx context.Context, opts Options) (Result, error) {
 		latest, err := latestVersion(ctx, opts)
 		if err != nil {
 			return Result{}, err
+		}
+		// The latest release skips pre-releases, so a machine on 0.6.0-rc.1
+		// asking for the latest is told 0.5.0. Installing it would be a
+		// downgrade nobody asked for; going back is what --version is for.
+		if newer(running, latest) {
+			return Result{}, refuse("mnemo %s is newer than the latest release %s; use --version to go back, "+
+				"like: mnemo update --version v%s\nNothing was changed.", running, latest, latest)
 		}
 		wanted = latest
 	}
@@ -193,24 +196,18 @@ func Update(ctx context.Context, opts Options) (Result, error) {
 		if err := opts.RestartService(ctx); err != nil {
 			result.Trouble = append(result.Trouble, fmt.Sprintf("The new mnemo is in place, but restarting the "+
 				"server service failed: %v. Restart it with: mnemo server restart", err))
-		} else {
-			result.ServiceRestarted = true
 		}
 	}
 	if opts.RestartTunnel != nil {
 		if err := opts.RestartTunnel(ctx); err != nil {
 			result.Trouble = append(result.Trouble, fmt.Sprintf("The new mnemo is in place, but restarting the "+
 				"tunnel failed: %v. The server is still reachable on the local network", err))
-		} else {
-			result.TunnelRestarted = true
 		}
 	}
 	if opts.UpdatePlugin != nil {
 		if err := opts.UpdatePlugin(ctx); err != nil {
 			result.Trouble = append(result.Trouble, fmt.Sprintf("The new mnemo is in place, but updating the "+
 				"Claude Code plugin failed: %v. Update it with: claude plugin update mnemo@mnemo", err))
-		} else {
-			result.PluginUpdated = true
 		}
 	}
 	return result, nil
@@ -251,8 +248,8 @@ var version = regexp.MustCompile(`^v?[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$
 // requestedVersion reads what --version was given. Empty stays empty: that is
 // the request for the latest.
 //
-// No comparison with the running version beyond equality, on purpose. `mnemo
-// update --version v0.5.0` on a 0.6.0 machine is somebody going back because
+// No comparison with the running version beyond equality, on purpose: only the
+// latest is held to "not older than this one". `mnemo update --version v0.5.0` on a 0.6.0 machine is somebody going back because
 // 0.6.0 broke something for them, and refusing it would take away the one way
 // out they have.
 func requestedVersion(wanted string) (string, error) {
@@ -265,6 +262,46 @@ func requestedVersion(wanted string) (string, error) {
 			"latest release.", wanted)
 	}
 	return plainVersion(wanted), nil
+}
+
+// newer reports whether running is a later X.Y.Z than latest, a missing patch
+// counting as 0. Only the numbers are compared: 0.6.0-rc.1 is newer than 0.5.0,
+// and on a par with 0.6.0, which it then updates to. A running version that is
+// not one at all — dev, from a working copy — is never newer: it has nothing to
+// compare, and it updates.
+func newer(running, latest string) bool {
+	have, ok := numbers(running)
+	if !ok {
+		return false
+	}
+	release, ok := numbers(latest)
+	if !ok {
+		return false
+	}
+	for i := range have {
+		if have[i] != release[i] {
+			return have[i] > release[i]
+		}
+	}
+	return false
+}
+
+// numbers is X, Y and Z of a version without its v, or false for anything that
+// is not one.
+func numbers(value string) ([3]int, bool) {
+	var parts [3]int
+	if !version.MatchString(value) {
+		return parts, false
+	}
+	core, _, _ := strings.Cut(value, "-")
+	for i, field := range strings.Split(core, ".") {
+		n, err := strconv.Atoi(field)
+		if err != nil {
+			return parts, false
+		}
+		parts[i] = n
+	}
+	return parts, true
 }
 
 // plainVersion is a version as `mnemo version` prints it and as the archive

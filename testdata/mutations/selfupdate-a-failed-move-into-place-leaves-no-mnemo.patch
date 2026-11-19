@@ -1,0 +1,14 @@
+Breaks: a Windows update whose new binary cannot be moved into place leaves no mnemo.exe, only the .old.
+Must fail: go test ./internal/selfupdate -run '^TestOnWindowsAFailedMoveIntoPlacePutsTheOldOneBack$'
+
+diff --git a/internal/selfupdate/replace.go b/internal/selfupdate/replace.go
+--- a/internal/selfupdate/replace.go
++++ b/internal/selfupdate/replace.go
+@@ -65,7 +65,6 @@
+ 		if err := rename(temporary, executable); err != nil {
+ 			// Put the old one back before giving up. The alternative is a machine
+ 			// with no mnemo on the PATH and a .old file nobody knows about.
+-			rename(aside, executable)
+ 			os.Remove(temporary)
+ 			return fmt.Errorf("putting the new mnemo at %s: %w", executable, err)
+ 		}

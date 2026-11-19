@@ -1,0 +1,15 @@
+Breaks: the cleanup deletes any file whose name starts with mnemo.exe.old, mnemo.exe.older too.
+Must fail: go test ./internal/selfupdate -run '^TestTheLeftoversOfWindowsUpdatesAreDeleted$'
+
+diff --git a/internal/selfupdate/replace.go b/internal/selfupdate/replace.go
+--- a/internal/selfupdate/replace.go
++++ b/internal/selfupdate/replace.go
+@@ -151,7 +151,7 @@
+ 	}
+ 	for _, entry := range entries {
+ 		name := entry.Name()
+-		if name == base+oldSuffix || strings.HasPrefix(name, base+oldSuffix+"-") {
++		if name == base+oldSuffix || strings.HasPrefix(name, base+oldSuffix) {
+ 			os.Remove(filepath.Join(directory, name))
+ 		}
+ 	}

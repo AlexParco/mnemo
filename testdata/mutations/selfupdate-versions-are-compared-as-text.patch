@@ -1,0 +1,15 @@
+Breaks: versions are compared as text, so 0.9.0 counts as newer than 0.10.0 and the update is refused.
+Must fail: go test ./internal/selfupdate -run '^TestTheLatestIsInstalledOverAnOlderVersion$'
+
+diff --git a/internal/selfupdate/selfupdate.go b/internal/selfupdate/selfupdate.go
+--- a/internal/selfupdate/selfupdate.go
++++ b/internal/selfupdate/selfupdate.go
+@@ -280,7 +280,7 @@
+ 	}
+ 	for i := range have {
+ 		if have[i] != release[i] {
+-			return have[i] > release[i]
++			return running > latest
+ 		}
+ 	}
+ 	return false

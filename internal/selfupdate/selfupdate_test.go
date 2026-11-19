@@ -447,6 +447,111 @@ func TestAnOldExecutableLeftFromBeforeIsReplaced(t *testing.T) {
 	}
 }
 
+// windowsRelease is a 0.6.0 release for Windows, served to a 0.5.0 mnemo.exe
+// that stands in a directory of its own.
+func windowsRelease(t *testing.T) Options {
+	t.Helper()
+	rel := newRelease("v0.6.0")
+	rel.hold(archiveName("0.6.0", "windows", "amd64"), zipball(t, map[string]string{"mnemo.exe": newBinary}))
+	opts := rel.serve(t)
+	opts.Running, opts.OS, opts.Arch = "0.5.0", "windows", "amd64"
+	opts.Executable = installed(t, filepath.Join(t.TempDir(), "bin"), "mnemo.exe", oldBinary)
+	return opts
+}
+
+func names(t *testing.T, directory string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, entry := range entries {
+		found = append(found, entry.Name())
+	}
+	return found
+}
+
+// A .old that cannot be deleted is one a chat opened before the last update is
+// still running, and Windows will not rename over it either. The second update
+// in a row must not fail on the first one's leftover: the one it replaces goes
+// aside under a name of its own. A non-empty directory stands in for the file
+// in use, because on any system it is a .old that can be neither deleted nor
+// renamed over.
+func TestAnOldExecutableStillRunningIsLeftAloneAndTheNextGoesAsideBesideIt(t *testing.T) {
+	opts := windowsRelease(t)
+	busy := opts.Executable + ".old"
+	installed(t, busy, "in-use", "held open")
+
+	if _, err := Update(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if slurp(t, opts.Executable) != newBinary {
+		t.Error("the update did not take")
+	}
+	if slurp(t, filepath.Join(busy, "in-use")) != "held open" {
+		t.Error("the leftover still in use was touched")
+	}
+	var aside []string
+	for _, name := range names(t, filepath.Dir(opts.Executable)) {
+		if strings.HasPrefix(name, "mnemo.exe.old-") {
+			aside = append(aside, name)
+		}
+	}
+	if len(aside) != 1 {
+		t.Fatalf("moved aside as %v, want one mnemo.exe.old-<random>", aside)
+	}
+	if slurp(t, filepath.Join(filepath.Dir(opts.Executable), aside[0])) != oldBinary {
+		t.Error("the file moved aside is not the binary that was replaced")
+	}
+}
+
+// What updates moved aside is deleted on the way into the next command — the
+// .old and the .old-<random> alike — and nothing else in the directory is.
+func TestTheLeftoversOfWindowsUpdatesAreDeleted(t *testing.T) {
+	directory := filepath.Join(t.TempDir(), "bin")
+	executable := installed(t, directory, "mnemo.exe", newBinary)
+	installed(t, directory, "mnemo.exe.old", oldBinary)
+	installed(t, directory, "mnemo.exe.old-0a1b2c3d4e5f", oldBinary)
+	installed(t, directory, "mnemo.exe.older", "somebody's own file")
+	installed(t, directory, "other.exe.old", "another program's leftover")
+
+	RemoveOldExecutable(executable)
+
+	got := strings.Join(names(t, directory), " ")
+	if want := "mnemo.exe mnemo.exe.older other.exe.old"; got != want {
+		t.Errorf("the directory holds %q, want %q", got, want)
+	}
+}
+
+// When the new binary cannot be moved into place, the old one is put back:
+// otherwise the machine has no mnemo on the PATH and a .old nobody knows about.
+// Driven through rename, because a second rename that fails right after a first
+// one worked is not a thing a test can arrange with files alone.
+func TestOnWindowsAFailedMoveIntoPlacePutsTheOldOneBack(t *testing.T) {
+	opts := windowsRelease(t)
+	calls := 0
+	rename = func(from, to string) error {
+		calls++
+		if calls == 2 {
+			return fmt.Errorf("the second rename fails")
+		}
+		return os.Rename(from, to)
+	}
+	t.Cleanup(func() { rename = os.Rename })
+
+	_, err := Update(context.Background(), opts)
+	if err == nil || !strings.Contains(err.Error(), "the second rename fails") {
+		t.Fatalf("err = %v", err)
+	}
+	if slurp(t, opts.Executable) != oldBinary {
+		t.Error("the old mnemo is not back where it was")
+	}
+	if got := names(t, filepath.Dir(opts.Executable)); len(got) != 1 || got[0] != "mnemo.exe" {
+		t.Errorf("the directory holds %v, want only mnemo.exe", got)
+	}
+}
+
 // Steps 5 and 6 happen after the replacement and only after it. Nothing is
 // restarted for an update that did not happen: a restart that follows a refusal
 // stops a working server for no reason at all.
@@ -471,8 +576,8 @@ func TestWhatRunsInTheBackgroundIsRestartedOnlyAfterAReplacement(t *testing.T) {
 		if counted != (calls{1, 1, 1}) {
 			t.Errorf("calls = %+v", counted)
 		}
-		if !result.ServiceRestarted || !result.TunnelRestarted || !result.PluginUpdated {
-			t.Errorf("result = %+v", result)
+		if len(result.Trouble) != 0 {
+			t.Errorf("trouble = %v", result.Trouble)
 		}
 		if result.Line() != "Updated to 0.6.0. Open chats use the new version after they restart." {
 			t.Errorf("line = %q", result.Line())
@@ -517,9 +622,6 @@ func TestWithoutTheFunctionsNothingIsRestarted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ServiceRestarted || result.TunnelRestarted || result.PluginUpdated {
-		t.Errorf("result = %+v", result)
-	}
 	if len(result.Trouble) != 0 {
 		t.Errorf("trouble = %v", result.Trouble)
 	}
@@ -530,8 +632,9 @@ func TestWithoutTheFunctionsNothingIsRestarted(t *testing.T) {
 // tell the person the update did not happen.
 func TestAFailedRestartIsReportedButTheUpdateStillHappened(t *testing.T) {
 	_, opts, _ := unixRelease(t)
-	opts.RestartService = func(context.Context) error { return fmt.Errorf("the unit would not start") }
-	opts.UpdatePlugin = func(context.Context) error { return fmt.Errorf("claude is not on the PATH") }
+	var restarts, updates int
+	opts.RestartService = func(context.Context) error { restarts++; return fmt.Errorf("the unit would not start") }
+	opts.UpdatePlugin = func(context.Context) error { updates++; return fmt.Errorf("claude is not on the PATH") }
 
 	result, err := Update(context.Background(), opts)
 	if err != nil {
@@ -540,8 +643,8 @@ func TestAFailedRestartIsReportedButTheUpdateStillHappened(t *testing.T) {
 	if slurp(t, opts.Executable) != newBinary {
 		t.Error("the update did not take")
 	}
-	if result.ServiceRestarted || result.PluginUpdated {
-		t.Errorf("result = %+v", result)
+	if restarts != 1 || updates != 1 {
+		t.Errorf("service restarted %d times, plugin updated %d times", restarts, updates)
 	}
 	if len(result.Trouble) != 2 {
 		t.Fatalf("trouble = %v", result.Trouble)
@@ -575,6 +678,66 @@ func TestAnOlderVersionAskedForByNameIsInstalled(t *testing.T) {
 		if path == "/releases/latest" {
 			t.Error("it asked which version is the latest although one was named")
 		}
+	}
+}
+
+// The latest release skips pre-releases, so a machine on one is told about an
+// older version. Plain `mnemo update` does not install it: that would be a
+// downgrade nobody asked for, and --version is there for the one somebody does.
+// The versions are compared as numbers, so 0.10.0 is newer than 0.9.0.
+func TestTheLatestIsNotInstalledOverANewerVersion(t *testing.T) {
+	cases := []struct{ running, latest string }{
+		{"0.6.0-rc.1", "v0.5.0"},
+		{"0.10.0", "v0.9.0"},
+		{"1.0.0", "v0.99.99"},
+	}
+	for _, c := range cases {
+		t.Run(c.running+" over "+c.latest, func(t *testing.T) {
+			rel, opts, _ := unixRelease(t)
+			rel.latest = c.latest
+			opts.Running = c.running
+
+			_, err := Update(context.Background(), opts)
+			if err == nil || !IsRefusal(err) {
+				t.Fatalf("err = %v", err)
+			}
+			for _, want := range []string{"newer than the latest release", "--version"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal does not say %q: %v", want, err)
+				}
+			}
+			if slurp(t, opts.Executable) != oldBinary {
+				t.Error("the executable was replaced")
+			}
+			if asked := rel.asked(); len(asked) != 1 {
+				t.Errorf("asked for %v, want only the index", asked)
+			}
+		})
+	}
+}
+
+// Older by number, or the release a pre-release led up to, is an update.
+func TestTheLatestIsInstalledOverAnOlderVersion(t *testing.T) {
+	for _, running := range []string{"0.9.0", "0.6.0-rc.1"} {
+		t.Run(running, func(t *testing.T) {
+			rel := newRelease("v0.10.0")
+			if running == "0.6.0-rc.1" {
+				rel.latest = "v0.6.0"
+			}
+			version := strings.TrimPrefix(rel.latest, "v")
+			rel.hold(archiveName(version, "linux", "amd64"), tarball(t, map[string]string{"mnemo": newBinary}))
+			opts := rel.serve(t)
+			opts.Running, opts.OS, opts.Arch = running, "linux", "amd64"
+			opts.Executable = installed(t, filepath.Join(t.TempDir(), "bin"), "mnemo", oldBinary)
+
+			result, err := Update(context.Background(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.To != version || slurp(t, opts.Executable) != newBinary {
+				t.Errorf("result = %+v", result)
+			}
+		})
 	}
 }
 

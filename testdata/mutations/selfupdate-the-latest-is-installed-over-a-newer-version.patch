@@ -1,0 +1,15 @@
+Breaks: plain mnemo update installs the latest release over a newer pre-release, a downgrade nobody asked for.
+Must fail: go test ./internal/selfupdate -run '^TestTheLatestIsNotInstalledOverANewerVersion$'
+
+diff --git a/internal/selfupdate/selfupdate.go b/internal/selfupdate/selfupdate.go
+--- a/internal/selfupdate/selfupdate.go
++++ b/internal/selfupdate/selfupdate.go
+@@ -150,7 +150,7 @@
+ 		// The latest release skips pre-releases, so a machine on 0.6.0-rc.1
+ 		// asking for the latest is told 0.5.0. Installing it would be a
+ 		// downgrade nobody asked for; going back is what --version is for.
+-		if newer(running, latest) {
++		if false && newer(running, latest) {
+ 			return Result{}, refuse("mnemo %s is newer than the latest release %s; use --version to go back, "+
+ 				"like: mnemo update --version v%s\nNothing was changed.", running, latest, latest)
+ 		}

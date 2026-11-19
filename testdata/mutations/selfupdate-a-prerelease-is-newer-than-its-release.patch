@@ -1,0 +1,15 @@
+Breaks: a pre-release counts as newer than the release it led to, so 0.6.0-rc.1 never updates to 0.6.0.
+Must fail: go test ./internal/selfupdate -run '^TestTheLatestIsInstalledOverAnOlderVersion$'
+
+diff --git a/internal/selfupdate/selfupdate.go b/internal/selfupdate/selfupdate.go
+--- a/internal/selfupdate/selfupdate.go
++++ b/internal/selfupdate/selfupdate.go
+@@ -283,7 +283,7 @@
+ 			return have[i] > release[i]
+ 		}
+ 	}
+-	return false
++	return strings.Contains(running, "-")
+ }
+ 
+ // numbers is X, Y and Z of a version without its v, or false for anything that

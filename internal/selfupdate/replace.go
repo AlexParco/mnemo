@@ -3,14 +3,22 @@ package selfupdate
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // oldSuffix marks the executable moved aside on Windows, where the running file
 // cannot be replaced but can be renamed.
 const oldSuffix = ".old"
+
+// rename is os.Rename, a variable so that a test can make one rename fail: the
+// way back from a Windows move that went half way is otherwise walked by nobody
+// before a user walks it.
+var rename = os.Rename
 
 // replace puts the new binary where the old one is, in one step.
 //
@@ -42,23 +50,29 @@ func replace(executable string, binary []byte, goos string) error {
 		// be renamed, and the handle the kernel holds follows the rename. The
 		// leftover is deleted by the next mnemo command, not here: this process
 		// is still running out of it.
+		//
+		// A .old that cannot be deleted is still running: a chat opened before
+		// the last update. Renaming over it would fail the same way, so this one
+		// goes aside under a name of its own, which the cleanup finds as well.
 		aside := executable + oldSuffix
-		os.Remove(aside)
-		if err := os.Rename(executable, aside); err != nil {
+		if err := os.Remove(aside); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			aside += "-" + randomHex()
+		}
+		if err := rename(executable, aside); err != nil {
 			os.Remove(temporary)
 			return fmt.Errorf("moving %s aside: %w", executable, err)
 		}
-		if err := os.Rename(temporary, executable); err != nil {
+		if err := rename(temporary, executable); err != nil {
 			// Put the old one back before giving up. The alternative is a machine
 			// with no mnemo on the PATH and a .old file nobody knows about.
-			os.Rename(aside, executable)
+			rename(aside, executable)
 			os.Remove(temporary)
 			return fmt.Errorf("putting the new mnemo at %s: %w", executable, err)
 		}
 		return nil
 	}
 
-	if err := os.Rename(temporary, executable); err != nil {
+	if err := rename(temporary, executable); err != nil {
 		os.Remove(temporary)
 		return fmt.Errorf("replacing %s: %w", executable, err)
 	}
@@ -68,9 +82,7 @@ func replace(executable string, binary []byte, goos string) error {
 // writeBeside writes the new binary into the same directory under a name of its
 // own, fully on disk before anybody renames it.
 func writeBeside(directory, base string, binary []byte, mode os.FileMode) (string, error) {
-	suffix := make([]byte, 6)
-	rand.Read(suffix)
-	path := filepath.Join(directory, "."+base+".mnemo-new-"+hex.EncodeToString(suffix))
+	path := filepath.Join(directory, "."+base+".mnemo-new-"+randomHex())
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return "", fmt.Errorf("mnemo cannot write next to itself in %s, so it cannot replace itself there: %w",
@@ -103,14 +115,24 @@ func writeBeside(directory, base string, binary []byte, mode os.FileMode) (strin
 	return path, nil
 }
 
-// RemoveOldExecutable deletes the executable a Windows update moved aside.
+// randomHex is a name nothing else in the directory has.
+func randomHex() string {
+	suffix := make([]byte, 6)
+	rand.Read(suffix)
+	return hex.EncodeToString(suffix)
+}
+
+// RemoveOldExecutable deletes the executables Windows updates moved aside:
+// mnemo.exe.old, and the mnemo.exe.old-<random> an update leaves when the .old
+// before it was still running.
 //
 // It exists because the update itself cannot do it: the process doing the
 // updating is running out of that very file. So every mnemo command calls this
-// on the way in, and the first one after an update is the one that clears it.
-// A failure is not reported — the file is harmless, and a command that printed
-// an error about the last update's leftovers would be noise in front of whatever
-// the person actually asked for.
+// on the way in, and the first one after the last chat on an old binary closed
+// is the one that clears it. A failure is not reported — a leftover still in use
+// cannot be deleted and is harmless, and a command that printed an error about
+// the last update's leftovers would be noise in front of whatever the person
+// actually asked for.
 func RemoveOldExecutable(executable string) {
 	if executable == "" {
 		executable, _ = os.Executable()
@@ -118,5 +140,19 @@ func RemoveOldExecutable(executable string) {
 	if executable == "" {
 		return
 	}
-	os.Remove(executable + oldSuffix)
+	// The file Update replaced, which is the link's target and not the link.
+	if resolved, err := filepath.EvalSymlinks(executable); err == nil {
+		executable = resolved
+	}
+	directory, base := filepath.Split(executable)
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if name == base+oldSuffix || strings.HasPrefix(name, base+oldSuffix+"-") {
+			os.Remove(filepath.Join(directory, name))
+		}
+	}
 }

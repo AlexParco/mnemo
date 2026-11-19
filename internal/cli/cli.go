@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/AlexParco/mnemo/internal/build"
 	"github.com/AlexParco/mnemo/internal/config"
@@ -17,6 +18,7 @@ import (
 	"github.com/AlexParco/mnemo/internal/mcpserver"
 	"github.com/AlexParco/mnemo/internal/memory"
 	"github.com/AlexParco/mnemo/internal/remote"
+	"github.com/AlexParco/mnemo/internal/selfupdate"
 	"github.com/AlexParco/mnemo/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -59,6 +61,12 @@ func noArgs(_ *cobra.Command, args []string) error {
 
 // Execute runs mnemo and returns the process's exit code.
 func Execute(ctx context.Context) int {
+	// A Windows update leaves the binary it replaced beside the new one,
+	// because that process was running out of it. Every command clears what is
+	// no longer running; only Windows ever leaves one.
+	if runtime.GOOS == "windows" {
+		selfupdate.RemoveOldExecutable("")
+	}
 	root := &cobra.Command{
 		Use:   "mnemo",
 		Short: "Shared memory and a mailbox for coding agents",

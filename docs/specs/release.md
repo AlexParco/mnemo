@@ -90,7 +90,12 @@ mnemo 0.5.0 (commit 1a2b3c4, built 2026-09-20, api 1)
 
 1. **Find the target:** the given version, else the latest release from
    `https://api.github.com/repos/AlexParco/mnemo/releases/latest`. When it is the running version,
-   print `mnemo 0.5.0 is up to date` and stop.
+   print `mnemo 0.5.0 is up to date` and stop. The latest release skips pre-releases, so when no
+   version is given and the running one is newer than the latest by `X.Y.Z`, compared as numbers,
+   print `mnemo 0.6.0-rc.1 is newer than the latest release 0.5.0; use --version to go back` and
+   stop. A pre-release is on a par with its release by that order, so `0.6.0-rc.1` updates to
+   `0.6.0`. A build that has no version, `dev`, is never newer and updates. A version given with
+   `--version` is installed even when it is older: that is the way back.
 2. **Refuse under a package manager.** When the executable is under a package manager's directory,
    meaning a Homebrew Cellar or a Scoop app directory, it says to update with that manager.
 3. **Download** the archive and `checksums.txt`, and verify the archive. A mismatch stops, and
@@ -98,7 +103,11 @@ mnemo 0.5.0 (commit 1a2b3c4, built 2026-09-20, api 1)
 4. **Replace the executable atomically.**
    - **Unix:** write the new binary next to the old one, then rename it over.
    - **Windows:** rename the running `mnemo.exe` to `mnemo.exe.old`, then move the new one into
-     place. The next mnemo command deletes `mnemo.exe.old`.
+     place; when that move fails, the old one is renamed back. A `mnemo.exe.old` that cannot be
+     deleted is still running, a chat opened before an earlier update, and the running `mnemo.exe`
+     goes aside as `mnemo.exe.old-<random>` instead. Every mnemo command on Windows starts by
+     deleting `mnemo.exe.old` and `mnemo.exe.old-*` beside its executable, ignoring the ones still
+     in use, and says nothing about them.
 5. **Restart what runs in the background:** the server service when this machine has one, and the
    tunnel keeper when it is running.
 6. **Update the plugin** when it is installed, with `claude plugin update mnemo@mnemo`.
