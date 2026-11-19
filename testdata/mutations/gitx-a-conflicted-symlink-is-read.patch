@@ -1,0 +1,15 @@
+Breaks: a conflicted file that is a symbolic link is read, so a link from the hub copies any file on the machine into the agent's transcript.
+Must fail: go test ./internal/gitx -run '^TestAConflictedSymlinkIsNeitherReadNorWritten$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -43,7 +43,7 @@
+ func (r *Repo) ReadConflicts() []Conflict {
+ 	var conflicts []Conflict
+ 	for _, file := range r.ConflictedFiles() {
+-		if r.plainFile(file) != nil {
++		if false && r.plainFile(file) != nil {
+ 			conflicts = append(conflicts, Conflict{File: file, Link: true})
+ 			continue
+ 		}

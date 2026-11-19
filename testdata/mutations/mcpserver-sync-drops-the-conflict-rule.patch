@@ -2,20 +2,19 @@ Breaks: a conflict comes back without the rule that says to keep both sides, so 
 Must fail: go test ./internal/mcpserver -run '^TestTwoMachinesCollideAndTheMergeGoesThrough$'
 
 diff --git a/internal/mcpserver/sync.go b/internal/mcpserver/sync.go
-index 8a72080..e0db626 100644
 --- a/internal/mcpserver/sync.go
 +++ b/internal/mcpserver/sync.go
-@@ -52,8 +52,7 @@ func handleSync(ctx context.Context, call *Call, args Args) *answer {
+@@ -67,8 +67,7 @@
  	// the agent to read: it has to merge them, and a file it fetched separately
  	// could already be a different one.
- 	return a.say("%s\n\n%d conflicted file(s): %s", result.Detail, len(files), strings.Join(files, ", ")).
+ 	return a.say("%s", said).
 -		data(carried).
 -		block(criterion.ConflictRule)
 +		data(carried)
  }
  
  func handleResolveConflict(ctx context.Context, call *Call, args Args) *answer {
-@@ -153,3 +152,5 @@ func handlePush(ctx context.Context, call *Call, args Args) *answer {
+@@ -186,3 +185,5 @@
  	}
  	return a.block(result.Detail)
  }

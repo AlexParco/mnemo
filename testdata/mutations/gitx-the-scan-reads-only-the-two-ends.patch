@@ -1,0 +1,16 @@
+Breaks: the push scan diffs the hub against HEAD, so a secret refused once and deleted in a later commit is pushed in the history all the same.
+Must fail: go test ./internal/gitx -run '^TestASecretDeletedAfterARefusalStillStopsThePush$'
+
+diff --git a/internal/gitx/secrets.go b/internal/gitx/secrets.go
+--- a/internal/gitx/secrets.go
++++ b/internal/gitx/secrets.go
+@@ -228,8 +228,7 @@
+ 	if !ok {
+ 		return nil
+ 	}
+-	diff, ok := r.Try("log", "-p", "--cc", "--root", "--format=", "--no-color", "--no-ext-diff", "--text",
+-		base+"..HEAD")
++	diff, ok := r.Try("diff", "--no-color", "--no-ext-diff", "--text", base, "HEAD")
+ 	if !ok || diff == "" {
+ 		return nil
+ 	}

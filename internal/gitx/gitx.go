@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,11 +74,31 @@ func (r *Repo) reaching() (*Repo, func()) {
 	return &Repo{Dir: r.Dir, ctx: ctx}, cancel
 }
 
-// env is the environment every git command runs with. Git must never stop to
-// ask a person something: this runs with no terminal attached, and a prompt
-// would hang the agent that is waiting for the answer.
+// relocating are the variables that point git at a repository other than the
+// one in Dir: the ones `git rev-parse --local-env-vars` lists, less those that
+// only carry configuration. mnemo started from a git hook, or from a shell that
+// exported GIT_DIR, inherits them, and git obeys them over -C — a memory was
+// committed into a code repository that way, in a commit that dropped its code.
+var relocating = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_GRAFT_FILE",
+	"GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_SHALLOW_FILE",
+}
+
+// env is the environment every git command runs with: the inherited one, less
+// whatever would send the command to another repository. Git must never stop to
+// ask a person something either: this runs with no terminal attached, and a
+// prompt would hang the agent that is waiting for the answer.
 func (r *Repo) env() []string {
-	return append(os.Environ(), "GIT_EDITOR=true", "GIT_TERMINAL_PROMPT=0")
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		// Upper-cased because Windows matches names regardless of case.
+		if !slices.Contains(relocating, strings.ToUpper(name)) {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_EDITOR=true", "GIT_TERMINAL_PROMPT=0")
 }
 
 func (r *Repo) command(args []string) *exec.Cmd {
@@ -209,10 +230,19 @@ type Status struct {
 	UnpushedKnown bool
 	// Rebasing means the store is mid-rebase and needs resolving.
 	Rebasing bool
+	// Conflicted means a merge left files unresolved, with markers in them. A
+	// rebase that stopped does that, and so does a pull that rebased cleanly and
+	// then could not put back the uncommitted changes it had stashed — which
+	// leaves no rebase at all.
+	Conflicted bool
 }
 
 // HasRemote reports whether the store is wired to a hub.
 func (s Status) HasRemote() bool { return s.Remote != "" }
+
+// Settled reports whether the store can be read and written: no rebase half
+// done and no file left half merged.
+func (s Status) Settled() bool { return !s.Rebasing && !s.Conflicted }
 
 // Status reads where the store stands. It never fails: a directory that is not a
 // repository is a valid answer.
@@ -249,6 +279,7 @@ func (r *Repo) Status() Status {
 	}
 
 	status.Rebasing = r.gitPathExists("rebase-merge") || r.gitPathExists("rebase-apply")
+	status.Conflicted = len(r.ConflictedFiles()) > 0
 	return status
 }
 

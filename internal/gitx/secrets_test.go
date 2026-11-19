@@ -152,8 +152,8 @@ func TestLineNumbersPointAtTheFileAsPushed(t *testing.T) {
 }
 
 func TestEachFileInADiffIsAttributedToItself(t *testing.T) {
-	diff := "+++ b/first.md\n@@ -0,0 +1 @@\n+" + githubToken + "\n" +
-		"+++ b/second.md\n@@ -0,0 +1 @@\n+" + awsKey + "\n"
+	diff := "diff --git a/first.md b/first.md\n--- /dev/null\n+++ b/first.md\n@@ -0,0 +1 @@\n+" + githubToken + "\n" +
+		"diff --git a/second.md b/second.md\n--- /dev/null\n+++ b/second.md\n@@ -0,0 +1 @@\n+" + awsKey + "\n"
 	findings := ScanDiff(diff)
 	if len(findings) != 2 {
 		t.Fatalf("got %d findings, want one per file", len(findings))
@@ -259,5 +259,129 @@ func TestAFileMarkedUndiffableIsStillScanned(t *testing.T) {
 	}
 	if strings.Contains(findings[0].Excerpt, "AKIA"+strings.Repeat("Z", 16)) {
 		t.Error("the finding repeated the secret")
+	}
+}
+
+// Credentials are mostly written down as environment variables, and `_` is a
+// word character: a rule that wants a word boundary before the keyword misses
+// every one of them.
+func TestCredentialsNamedLikeVariablesAreCaught(t *testing.T) {
+	for _, line := range []string{
+		"OPENAI_API_KEY=sk-proj-" + strings.Repeat("x", 20),
+		"DB_PASSWORD=" + strings.Repeat("hunter2", 3),
+		"GITHUB_TOKEN=" + strings.Repeat("t", 20),
+		"STRIPE_SECRET=sk_live_" + strings.Repeat("s", 20),
+		"SECRET_KEY = \"" + strings.Repeat("v", 20) + "\"",
+		"export AWS_SECRET_ACCESS_KEY=" + strings.Repeat("w", 40),
+	} {
+		findings := ScanDiff(added(line))
+		var names []string
+		for _, f := range findings {
+			names = append(names, f.Rule)
+		}
+		if !contains(names, "credential assignment") {
+			t.Errorf("%q was not caught; it gave %q", line, names)
+		}
+	}
+	// The value rule still holds, so the same names in prose stay clean.
+	for _, line := range []string{
+		"DB_PASSWORD: ask the team lead",
+		"rotate a token every fifteen minutes",
+		"max_tokens: 4096",
+		"GITHUB_TOKEN is set in the CI settings",
+	} {
+		if findings := ScanDiff(added(line)); len(findings) > 0 {
+			t.Errorf("%q was flagged as %q", line, findings[0].Rule)
+		}
+	}
+}
+
+// An excerpt is shown to the agent and the user, so it must hide everything on
+// the line that looks secret — not only the match its own finding is about.
+func TestEverySecretOnALineIsRedacted(t *testing.T) {
+	for name, line := range map[string]string{
+		"two rules":          "keys " + awsKey + " and " + githubToken,
+		"the same key twice": "old " + awsKey + " new " + awsKey,
+	} {
+		findings := ScanDiff(added(line))
+		if len(findings) == 0 {
+			t.Fatalf("%s: nothing was caught", name)
+		}
+		for _, f := range findings {
+			if strings.Contains(f.Excerpt, awsKey) || strings.Contains(f.Excerpt, githubToken) {
+				t.Errorf("%s: the %s finding shows a secret: %q", name, f.Rule, f.Excerpt)
+			}
+		}
+	}
+}
+
+// Inside a hunk, `+++` is an added line whose text starts with `++`, not a
+// header. Skipping it lets the line through unscanned and shifts every line
+// number after it.
+func TestAnAddedLineThatStartsWithPlusesIsScanned(t *testing.T) {
+	diff := "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n" +
+		"@@ -1,1 +1,3 @@\n" +
+		" first\n" +
+		"+++ " + awsKey + "\n" +
+		"+--- " + githubToken + "\n"
+	findings := ScanDiff(diff)
+	if len(findings) != 2 {
+		t.Fatalf("got %+v, want both added lines caught", findings)
+	}
+	if findings[0].Line != 2 || findings[1].Line != 3 {
+		t.Errorf("lines are %d and %d, want 2 and 3", findings[0].Line, findings[1].Line)
+	}
+	if findings[0].File != "notes.md" {
+		t.Errorf("the file is %q: an added line was read as a header", findings[0].File)
+	}
+}
+
+// A merge commit can carry content of its own that neither parent had. It is in
+// what the push sends, so it is scanned like any other commit's change.
+func TestWhatAMergeAddsItselfIsScanned(t *testing.T) {
+	repo := withIdentity(t, newRepo(t))
+	write(t, repo, "notes.md", "1\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	commit(t, repo, "base")
+	if _, err := repo.Run("checkout", "-q", "-b", "side"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "notes.md", "1\n2\n3\n4\n5\n6\n7\n8\nnine\n")
+	commit(t, repo, "side")
+	if _, err := repo.Run("checkout", "-q", "main"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "notes.md", "one\n2\n3\n4\n5\n6\n7\n8\n9\n")
+	commit(t, repo, "main")
+	if _, err := repo.Run("merge", "-q", "--no-commit", "side"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "notes.md", "one\n2\n3\n4\nkey "+awsKey+"\n6\n7\n8\nnine\n")
+	commit(t, repo, "merge, with a line of its own")
+
+	findings := repo.ScanRange()
+	if len(findings) != 1 || findings[0].Rule != "AWS access key id" {
+		t.Fatalf("got %+v, want the line the merge added", findings)
+	}
+	if findings[0].Line != 5 {
+		t.Errorf("line is %d, want 5", findings[0].Line)
+	}
+}
+
+// A merge's combined diff opens each line with one column per parent. Read as
+// one column, a line removed from the second side counts as context and every
+// line number after it is off.
+func TestACombinedDiffIsReadColumnByColumn(t *testing.T) {
+	diff := "diff --cc notes.md\nindex 1111111,2222222..3333333\n--- a/notes.md\n+++ b/notes.md\n" +
+		"@@@ -1,3 -1,3 +1,2 @@@\n" +
+		"  one\n" +
+		" -gone from the second side\n" +
+		"- gone from the first side\n" +
+		"++key " + awsKey + "\n"
+	findings := ScanDiff(diff)
+	if len(findings) != 1 {
+		t.Fatalf("got %+v, want the line the merge added", findings)
+	}
+	if findings[0].Line != 2 {
+		t.Errorf("line is %d, want 2", findings[0].Line)
 	}
 }

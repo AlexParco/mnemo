@@ -456,3 +456,260 @@ func TestReachingAHubThatIsGone(t *testing.T) {
 		t.Errorf("a failed sync reads:\n%s", saidSync)
 	}
 }
+
+// uncommittedThatWillCollide is a machine whose uncommitted change to the
+// pending list collides with what the hub has: its sync rebases cleanly, and
+// putting the change back leaves the file conflicted with no rebase.
+func uncommittedThatWillCollide(t *testing.T) *Call {
+	t.Helper()
+	remote := hub(t)
+	first := wired(t, remote)
+	blocks(t, handleUpsertProject, first, Args{"slug": "shop", "name": "Shop"})
+	blocks(t, handleWritePending, first, Args{"slug": "shop", "content": "## Next\n\n- [ ] one\n"})
+	blocks(t, handleCommit, first, Args{"message": "save(shop): one"})
+	blocks(t, handlePush, first, Args{})
+
+	second := wired(t, remote)
+	blocks(t, handleBootstrap, second, Args{})
+	blocks(t, handleWritePending, first, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from here\n"})
+	blocks(t, handleCommit, first, Args{"message": "save(shop): here"})
+	blocks(t, handlePush, first, Args{})
+	// Written, not committed yet.
+	blocks(t, handleWritePending, second, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from there\n"})
+	return second
+}
+
+// A sync whose pull went through and whose uncommitted changes collided with it
+// leaves files with markers and no rebase. Nothing may read or commit them, and
+// the way out is resolving alone: mnemo_rebase would answer that no rebase is in
+// progress.
+func TestUncommittedChangesThatCollideWithASync(t *testing.T) {
+	second := uncommittedThatWillCollide(t)
+
+	synced := blocks(t, handleSync, second, Args{})
+	if !strings.Contains(synced[0], "1 conflicted file(s): projects/shop/pending.md") ||
+		!strings.Contains(synced[0], "No rebase is in progress") {
+		t.Fatalf("the sync reads:\n%s", synced[0])
+	}
+
+	for name, handle := range map[string]Handler{
+		"mnemo_load_project": handleLoadProject,
+		"mnemo_read_memory":  handleReadMemory,
+	} {
+		said := refusal(t, handle, second, Args{"slug": "shop", "id": "anything"})
+		if !strings.Contains(said, "conflict markers") || strings.Contains(said, "mnemo_rebase") {
+			t.Errorf("%s said:\n%s", name, said)
+		}
+	}
+	said := refusal(t, handleCommit, second, Args{"message": "save(shop): with the markers"})
+	if !strings.Contains(said, "mnemo_resolve_conflict") || strings.Contains(said, "mnemo_rebase") {
+		t.Errorf("committing said:\n%s", said)
+	}
+
+	resolved := blocks(t, handleResolveConflict, second, Args{
+		"file": "projects/shop/pending.md", "content": "## Next\n\n- [ ] one, from here\n- [ ] one, from there\n"})
+	if strings.Contains(resolved[0], "call mnemo_rebase") || !strings.Contains(resolved[0], "mnemo_commit") {
+		t.Errorf("resolving says:\n%s", resolved[0])
+	}
+
+	blocks(t, handleCommit, second, Args{"message": "save(shop): merged"})
+	committed, _ := second.repo().Try("show", "HEAD:projects/shop/pending.md")
+	if strings.Contains(committed, "<<<<<<<") || !strings.Contains(committed, "from there") {
+		t.Errorf("the commit carries:\n%s", committed)
+	}
+}
+
+// A merge refused for a secret it adds tells the user how to finish by hand. When
+// an autostash collided there is no rebase, so that way must not be mnemo_rebase,
+// which would only answer that no rebase is in progress.
+func TestASecretInAnAutostashMergeIsNotSentToRebase(t *testing.T) {
+	call := uncommittedThatWillCollide(t)
+	blocks(t, handleSync, call, Args{})
+	if call.repo().Status().Rebasing {
+		t.Fatal("the fixture left a rebase in progress")
+	}
+
+	fresh := "ghp_" + strings.Repeat("H", 36)
+	said := refusal(t, handleResolveConflict, call, Args{
+		"file": "projects/shop/pending.md", "content": "## Next\n\n- [ ] rotate " + fresh + "\n"})
+	if !strings.Contains(said, "Do NOT remove the line") || !strings.Contains(said, "mnemo_commit") {
+		t.Errorf("the refusal does not say how to finish:\n%s", said)
+	}
+	if strings.Contains(said, "mnemo_rebase") || strings.Contains(said, fresh) {
+		t.Errorf("the refusal sends the user to a rebase that is not there, or shows the value:\n%s", said)
+	}
+}
+
+// mnemo_status is how a fresh session finds out the store needs finishing, so a
+// store an autostash left conflicted carries the warning too — one that names
+// the way out without sending the agent to a rebase that is not there.
+func TestStatusWarnsOfFilesAnAutostashLeftConflicted(t *testing.T) {
+	call := uncommittedThatWillCollide(t)
+	blocks(t, handleSync, call, Args{})
+	if call.repo().Status().Rebasing {
+		t.Fatal("the fixture left a rebase in progress")
+	}
+
+	got := blocks(t, handleStatus, call, Args{})
+	if !strings.Contains(got[0], "warning: files are left conflicted") ||
+		!strings.Contains(got[0], "mnemo_resolve_conflict") {
+		t.Errorf("status does not warn of the conflicted files:\n%s", got[0])
+	}
+	if strings.Contains(got[0], "mnemo_rebase") {
+		t.Errorf("status sends the agent to a rebase that is not in progress:\n%s", got[0])
+	}
+}
+
+// A continue that stops at the next commit that collides names the files and
+// says how to go on, instead of passing on git's advice to skip a commit.
+func TestAContinueThatStopsAgainSaysHowToGoOn(t *testing.T) {
+	remote := hub(t)
+	first := wired(t, remote)
+	blocks(t, handleUpsertProject, first, Args{"slug": "shop", "name": "Shop"})
+	blocks(t, handleWritePending, first, Args{"slug": "shop", "content": "## Next\n\n- [ ] one\n"})
+	blocks(t, handleCommit, first, Args{"message": "save(shop): one"})
+	blocks(t, handlePush, first, Args{})
+
+	second := wired(t, remote)
+	blocks(t, handleBootstrap, second, Args{})
+	blocks(t, handleWritePending, first, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from here\n"})
+	blocks(t, handleCommit, first, Args{"message": "save(shop): here"})
+	blocks(t, handlePush, first, Args{})
+	// Two local commits on the same line: once the first is merged, the second
+	// collides with the merge.
+	blocks(t, handleWritePending, second, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from there\n"})
+	blocks(t, handleCommit, second, Args{"message": "save(shop): there"})
+	blocks(t, handleWritePending, second, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from there, later\n"})
+	blocks(t, handleCommit, second, Args{"message": "save(shop): there, later"})
+	blocks(t, handleSync, second, Args{})
+	blocks(t, handleResolveConflict, second, Args{
+		"file": "projects/shop/pending.md", "content": "## Next\n\n- [ ] one, from here and from there\n"})
+
+	said := refusal(t, handleRebase, second, Args{"action": "continue"})
+	if !second.repo().Status().Rebasing {
+		t.Fatal("the rebase finished; the fixture did not collide twice")
+	}
+	for _, want := range []string{"projects/shop/pending.md", "mnemo_sync", "mnemo_resolve_conflict"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the answer does not mention %q:\n%s", want, said)
+		}
+	}
+	if strings.Contains(said, "--skip") {
+		t.Errorf("the answer passes on git's advice to skip a commit:\n%s", said)
+	}
+}
+
+// A conflicted file that is a symbolic link comes back named, not read: its
+// target can be any file on the machine, and the answer goes into a transcript.
+func TestASyncNamesAConflictedSymlinkWithoutReadingIt(t *testing.T) {
+	call := conflicted(t)
+	outside := filepath.Join(t.TempDir(), "private.txt")
+	put(t, outside, "the user's private notes\n")
+	pending := memory.PendingPath(call.StoreDir, "shop")
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, pending); err != nil {
+		t.Skipf("this filesystem has no symlinks: %v", err)
+	}
+
+	got := strings.Join(blocks(t, handleSync, call, Args{}), "\n")
+	if strings.Contains(got, "private notes") {
+		t.Fatal("the sync read the file the link points at")
+	}
+	if !strings.Contains(got, "symbolic link") || !strings.Contains(got, "projects/shop/pending.md") {
+		t.Errorf("the sync does not say which file is a link:\n%s", got)
+	}
+}
+
+// Resolving a conflicted symbolic link is refused as what it is, before the
+// secret scan. Scanning first compared the merge with the file the link points
+// at, so whether a rule matched said what that file holds, and the refusal sent
+// the user to edit a file only they can fix by hand.
+func TestResolvingASymlinkIsRefusedBeforeTheScan(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("F", 36)
+	for name, target := range map[string]string{
+		"holds the value":         "the user's private notes\n- [ ] rotate " + secret + "\n",
+		"does not hold the value": "the user's private notes\n",
+	} {
+		call := conflicted(t)
+		outside := filepath.Join(t.TempDir(), "private.txt")
+		put(t, outside, target)
+		pending := memory.PendingPath(call.StoreDir, "shop")
+		if err := os.Remove(pending); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, pending); err != nil {
+			t.Skipf("this filesystem has no symlinks: %v", err)
+		}
+
+		said := refusal(t, handleResolveConflict, call, Args{
+			"file": "projects/shop/pending.md", "content": "## Next\n\n- [ ] rotate " + secret + "\n"})
+		if !strings.Contains(said, "is a symbolic link") || strings.Contains(said, "matches") {
+			t.Errorf("when the target %s, the refusal reads:\n%s", name, said)
+		}
+		if read(t, outside) != target {
+			t.Errorf("when the target %s, it was written through the link", name)
+		}
+	}
+}
+
+// What the scan compares a merge with is the conflicted file gitx read, never
+// the path as given: a path that climbs out of the store must get the same
+// answer whatever the file it names holds. A finding is matched by its line, so
+// the file holds the very line the merge adds.
+func TestAResolveRefusalSaysNothingOfAFileOutsideTheStore(t *testing.T) {
+	secret := "ghp_" + strings.Repeat("G", 36)
+	answers := map[string]string{}
+	for name, target := range map[string]string{
+		"holds the value":         "notes\n- [ ] rotate " + secret + "\n",
+		"does not hold the value": "notes\n",
+	} {
+		call := conflicted(t)
+		put(t, filepath.Join(filepath.Dir(call.StoreDir), "outside.md"), target)
+		answers[name] = refusal(t, handleResolveConflict, call, Args{
+			"file": "../outside.md", "content": "## Next\n\n- [ ] rotate " + secret + "\n"})
+	}
+	if answers["holds the value"] != answers["does not hold the value"] {
+		t.Errorf("the answer depends on what the outside file holds:\n%s\n---\n%s",
+			answers["holds the value"], answers["does not hold the value"])
+	}
+}
+
+// A pull that stopped on a conflict puts this machine's uncommitted changes back
+// only when the rebase finishes. If they collide then, the rebase is over, and
+// the answer must not send the agent back to mnemo_rebase.
+func TestAContinueWhoseUncommittedChangesCollideSaysThereIsNoRebaseLeft(t *testing.T) {
+	remote := hub(t)
+	first := wired(t, remote)
+	note := func(body string) Args {
+		return Args{"id": "the-note", "projects": []any{"shop"}, "type": "decision", "body": body, "overwrite": true}
+	}
+	blocks(t, handleUpsertProject, first, Args{"slug": "shop", "name": "Shop"})
+	blocks(t, handleWritePending, first, Args{"slug": "shop", "content": "## Next\n\n- [ ] one\n"})
+	blocks(t, handleWriteMemory, first, note("The shared fact."))
+	blocks(t, handleCommit, first, Args{"message": "save(shop): one"})
+	blocks(t, handlePush, first, Args{})
+
+	second := wired(t, remote)
+	blocks(t, handleBootstrap, second, Args{})
+	blocks(t, handleWritePending, first, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from here\n"})
+	blocks(t, handleWriteMemory, first, note("The fact, as the first machine has it."))
+	blocks(t, handleCommit, first, Args{"message": "save(shop): here"})
+	blocks(t, handlePush, first, Args{})
+
+	blocks(t, handleWritePending, second, Args{"slug": "shop", "content": "## Next\n\n- [ ] one, from there\n"})
+	blocks(t, handleCommit, second, Args{"message": "save(shop): there"})
+	blocks(t, handleWriteMemory, second, note("The fact, as this machine is writing it.")) // not committed
+	blocks(t, handleSync, second, Args{})
+	blocks(t, handleResolveConflict, second, Args{
+		"file": "projects/shop/pending.md", "content": "## Next\n\n- [ ] one, from here and from there\n"})
+
+	said := strings.Join(blocks(t, handleRebase, second, Args{"action": "continue"}), "\n")
+	if second.repo().Status().Rebasing {
+		t.Fatal("the rebase did not finish")
+	}
+	if !strings.Contains(said, "memories/the-note.md") || !strings.Contains(said, "Do not call mnemo_rebase") {
+		t.Errorf("the answer reads:\n%s", said)
+	}
+}

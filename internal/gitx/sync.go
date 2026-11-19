@@ -22,6 +22,11 @@ type Conflict struct {
 	File string
 	// Content is the file with its conflict markers still in it.
 	Content string
+	// Link means the file, or a directory on its way, is a symbolic link. Its
+	// content is not read: git tracks symlinks, so one can arrive from the hub
+	// pointing anywhere on the machine, and reading it would copy that file
+	// into the agent's transcript. It cannot be resolved here either.
+	Link bool
 }
 
 // SyncResult is what a pull did, or why it did nothing.
@@ -38,6 +43,10 @@ type SyncResult struct {
 func (r *Repo) ReadConflicts() []Conflict {
 	var conflicts []Conflict
 	for _, file := range r.ConflictedFiles() {
+		if r.plainFile(file) != nil {
+			conflicts = append(conflicts, Conflict{File: file, Link: true})
+			continue
+		}
 		content, err := os.ReadFile(filepath.Join(r.Dir, file))
 		if err != nil {
 			continue
@@ -53,17 +62,33 @@ func (r *Repo) Pull() SyncResult {
 	if !status.HasRemote() {
 		return SyncResult{Detail: "This store has no remote; there is nothing to sync with."}
 	}
-	if status.Rebasing {
+	if !status.Settled() {
+		detail := "A rebase was already in progress: finish it before syncing again."
+		if !status.Rebasing {
+			detail = "The last sync left files conflicted: resolve them before syncing again."
+		}
 		return SyncResult{
 			HasRemote: true,
 			Conflicts: r.ReadConflicts(),
-			Rebasing:  true,
-			Detail:    "A rebase was already in progress: finish it before syncing again.",
+			Rebasing:  status.Rebasing,
+			Detail:    detail,
 		}
 	}
 	// Without a tracking branch there is nothing to rebase onto, and guessing one
-	// could merge two unrelated memories into each other.
+	// could merge two unrelated memories into each other. Whether the first push
+	// sets it up depends on the hub being empty, which only a fetch can tell: a
+	// store that saved before it ever reached the hub has a history of its own,
+	// and the hub may already have another.
 	if _, ok := r.Upstream(); !ok {
+		reaching, done := r.reaching()
+		fetch := reaching.Attempt("fetch", "-q", "origin")
+		done()
+		switch {
+		case !fetch.OK:
+			return SyncResult{HasRemote: true, Detail: "Could not reach the hub: " + fetch.Detail()}
+		case r.hubHasBranch(status.Branch):
+			return SyncResult{HasRemote: true, Detail: unadopted(status.Remote)}
+		}
 		return SyncResult{
 			HasRemote: true,
 			Detail:    "The remote is wired but this branch tracks nothing yet; the first push will set that up.",
@@ -81,11 +106,40 @@ func (r *Repo) Pull() SyncResult {
 		}
 		return SyncResult{HasRemote: true, Pulled: true, Detail: detail}
 	}
+	rebasing := r.Status().Rebasing
 	detail := pull.Detail()
-	if detail == "" {
+	switch {
+	case len(conflicts) > 0 && !rebasing:
+		// The rebase went through and putting the stashed changes back did not.
+		// Git says it succeeded and suggests `git stash pop`, neither of which
+		// helps: the files carry markers, and resolving them is all there is.
+		detail = "The hub's work came in, but this machine's uncommitted changes collided with it when they " +
+			"were put back. No rebase is in progress: once the files are resolved, the merge is left as " +
+			"uncommitted changes, and nothing needs continuing."
+	case detail == "":
 		detail = "The pull did not complete."
 	}
-	return SyncResult{HasRemote: true, Conflicts: conflicts, Rebasing: r.Status().Rebasing, Detail: detail}
+	return SyncResult{HasRemote: true, Conflicts: conflicts, Rebasing: rebasing, Detail: detail}
+}
+
+// hubHasBranch reports whether origin, as last fetched, has the branch a first
+// push would create.
+func (r *Repo) hubHasBranch(branch string) bool {
+	if branch == "" {
+		branch = "main"
+	}
+	_, ok := r.Try("rev-parse", "-q", "--verify", "refs/remotes/origin/"+branch)
+	return ok
+}
+
+// unadopted is what a store is told when it tracks nothing and the hub already
+// has memory: neither a sync nor a push can join two histories that never met,
+// and which memory survives is the user's decision.
+func unadopted(remote string) string {
+	return fmt.Sprintf("The hub at %s already has memory that this store has never merged: this store saved "+
+		"before it ever took the hub's history on, so a sync has nothing to rebase onto and a push is rejected. "+
+		"Reconcile them by hand — move this store aside and clone the hub, or push this one over the hub if it "+
+		"is the copy you want to keep.", remote)
 }
 
 // ErrOutsideRepo is a path that would write outside the store.
@@ -117,14 +171,8 @@ func (r *Repo) ResolveConflict(file, content string) ([]string, error) {
 	if !slices.Contains(r.ConflictedFiles(), rel) {
 		return nil, fmt.Errorf("%w: %s", ErrNotConflicted, file)
 	}
-	// A symlink defeats the check above: the path stays inside the store while
-	// the write follows the link out of it. Git tracks symlinks, so one can
-	// arrive from the hub.
-	if resolved, err := filepath.EvalSymlinks(filepath.Dir(target)); err == nil {
-		inside, relErr := filepath.Rel(r.Dir, resolved)
-		if relErr != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
-			return nil, fmt.Errorf("%w: %s", ErrOutsideRepo, file)
-		}
+	if err := r.plainFile(rel); err != nil {
+		return nil, err
 	}
 
 	if !strings.HasSuffix(content, "\n") {
@@ -137,6 +185,25 @@ func (r *Repo) ResolveConflict(file, content string) ([]string, error) {
 		return nil, err
 	}
 	return r.ConflictedFiles(), nil
+}
+
+// plainFile refuses a path that stays inside the store on paper and leaves it on
+// disk: a directory on its way that resolves outside, or the file itself being a
+// symbolic link, which a write would follow wherever it points. Git tracks
+// symlinks, so either can arrive from the hub.
+func (r *Repo) plainFile(rel string) error {
+	target := filepath.Join(r.Dir, rel)
+	root, rootErr := filepath.EvalSymlinks(r.Dir)
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(target)); err == nil && rootErr == nil {
+		inside, relErr := filepath.Rel(root, resolved)
+		if relErr != nil || inside == ".." || strings.HasPrefix(inside, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%w: %s", ErrOutsideRepo, rel)
+		}
+	}
+	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%w: %s is a symbolic link", ErrOutsideRepo, rel)
+	}
+	return nil
 }
 
 // RebaseAction is what to do with a rebase that a pull started.
@@ -171,8 +238,21 @@ func (r *Repo) Rebase(action RebaseAction) RebaseResult {
 	}
 
 	res := r.Attempt("rebase", "--"+string(action))
+	rebasing, remaining := r.Status().Rebasing, r.ConflictedFiles()
 	detail := res.Detail()
-	if detail == "" {
+	switch {
+	case len(remaining) > 0 && rebasing:
+		// The next commit collided too. Git's own text says to run
+		// `git rebase --skip`, which drops that commit — a saved memory — and
+		// it does not say which files.
+		detail = "Continued, and stopped at the next commit that collides: " + strings.Join(remaining, ", ") +
+			". Resolve them, then continue again."
+	case len(remaining) > 0:
+		// The rebase finished and the stashed uncommitted changes did not go
+		// back cleanly. Git says to run `git stash pop` or `drop`; neither helps.
+		detail = "The rebase finished, but this machine's uncommitted changes collided with it when they were " +
+			"put back: " + strings.Join(remaining, ", ") + ". Resolve them; there is no rebase left to continue."
+	case detail == "":
 		detail = map[RebaseAction]string{
 			Continue: "Rebase continued.",
 			Abort:    "Rebase aborted; the store is as it was.",
@@ -181,8 +261,8 @@ func (r *Repo) Rebase(action RebaseAction) RebaseResult {
 	return RebaseResult{
 		Action:    action,
 		OK:        res.OK,
-		Rebasing:  r.Status().Rebasing,
-		Remaining: r.ConflictedFiles(),
+		Rebasing:  rebasing,
+		Remaining: remaining,
 		Detail:    detail,
 	}
 }
@@ -251,18 +331,26 @@ func (r *Repo) Push(acknowledge string) PushResult {
 
 	reaching, done := r.reaching()
 	defer done()
-	res := reaching.Attempt("push", "-q")
-	if _, hasUpstream := r.Upstream(); !hasUpstream {
+	push := []string{"push", "-q"}
+	_, hasUpstream := r.Upstream()
+	if !hasUpstream {
 		// Nothing tracks this branch yet, which is every store's first push. The
 		// push sets the tracking up, so the next one needs no arguments.
 		branch := status.Branch
 		if branch == "" {
 			branch = "main"
 		}
-		res = reaching.Attempt("push", "-q", "-u", "origin", branch)
+		push = append(push, "-u", "origin", branch)
 	}
+	res := reaching.Attempt(push...)
 	if !res.OK {
-		return PushResult{Commits: commits, Detail: "git push failed: " + res.Detail()}
+		detail := "git push failed: " + res.Detail()
+		if !hasUpstream && strings.Contains(res.Stderr, "[rejected]") {
+			// A first push the hub refuses as not a fast-forward: it already has
+			// a history this one is not built on.
+			detail = unadopted(status.Remote) + " (" + detail + ")"
+		}
+		return PushResult{Commits: commits, Detail: detail}
 	}
 	return PushResult{
 		Pushed:  true,

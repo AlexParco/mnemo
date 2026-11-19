@@ -1,0 +1,14 @@
+Breaks: a pull whose stashed changes collided leaves markers and no rebase, and the store reads as settled, so its files are read and committed as they are.
+Must fail: go test ./internal/gitx -run '^TestAPullWhoseStashedChangesCollideIsNotSettled$'
+
+diff --git a/internal/gitx/gitx.go b/internal/gitx/gitx.go
+--- a/internal/gitx/gitx.go
++++ b/internal/gitx/gitx.go
+@@ -279,7 +279,6 @@
+ 	}
+ 
+ 	status.Rebasing = r.gitPathExists("rebase-merge") || r.gitPathExists("rebase-apply")
+-	status.Conflicted = len(r.ConflictedFiles()) > 0
+ 	return status
+ }
+ 

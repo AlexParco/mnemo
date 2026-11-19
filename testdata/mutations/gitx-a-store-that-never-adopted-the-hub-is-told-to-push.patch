@@ -1,0 +1,15 @@
+Breaks: a store that tracks nothing is told the first push sets things up even when the hub already has memory it never merged, so the push is rejected and the agent loops between sync and push.
+Must fail: go test ./internal/gitx -run '^TestAStoreThatNeverAdoptedTheHubSaysSo$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -86,7 +86,7 @@
+ 		switch {
+ 		case !fetch.OK:
+ 			return SyncResult{HasRemote: true, Detail: "Could not reach the hub: " + fetch.Detail()}
+-		case r.hubHasBranch(status.Branch):
++		case false && r.hubHasBranch(status.Branch):
+ 			return SyncResult{HasRemote: true, Detail: unadopted(status.Remote)}
+ 		}
+ 		return SyncResult{

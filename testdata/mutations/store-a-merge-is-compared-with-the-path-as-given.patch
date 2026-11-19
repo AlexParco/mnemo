@@ -1,0 +1,24 @@
+Breaks: the secret scan compares a merge with whatever file the path as given names, read before gitx has checked it, so whether a refusal names a rule says what a file outside the store holds.
+Must fail: go test ./internal/mcpserver -run '^TestAResolveRefusalSaysNothingOfAFileOutsideTheStore$'
+
+diff --git a/internal/store/sync.go b/internal/store/sync.go
+--- a/internal/store/sync.go
++++ b/internal/store/sync.go
+@@ -3,6 +3,7 @@ package store
+ import (
+ 	"context"
+ 	"errors"
++	"os"
+ 	"path/filepath"
+ 
+ 	"github.com/AlexParco/mnemo/internal/gitx"
+@@ -56,6 +57,9 @@ func (s *Store) ResolveConflict(ctx context.Context, file, content string) ([]st
+ 		// from the hub, which is already saved on another machine, so "keep the
+ 		// value where secrets belong and save a note instead" reads as an
+ 		// instruction to delete a memory in order to make the call succeed.
++		if disk, err := os.ReadFile(filepath.Join(s.Dir, filepath.Clean(file))); err == nil {
++			conflicts = []gitx.Conflict{{File: filepath.Clean(file), Content: string(disk)}}
++		}
+ 		if findings := newFindings(conflicts, file, content); len(findings) > 0 {
+ 			// What the user can do next depends on whether a rebase is waiting:
+ 			// an autostash that collided leaves no rebase to continue or abort.

@@ -2,7 +2,7 @@ package mcpserver
 
 import (
 	"context"
-
+	"fmt"
 	"strings"
 
 	"github.com/AlexParco/mnemo/internal/criterion"
@@ -19,6 +19,7 @@ import (
 type conflictFile struct {
 	File    string `json:"file"`
 	Content string `json:"content"`
+	Link    bool   `json:"symlink,omitempty"`
 }
 
 func handleSync(ctx context.Context, call *Call, args Args) *answer {
@@ -43,15 +44,29 @@ func handleSync(ctx context.Context, call *Call, args Args) *answer {
 	}
 
 	files := make([]string, 0, len(result.Conflicts))
+	var links []string
 	carried := make([]conflictFile, 0, len(result.Conflicts))
 	for _, conflict := range result.Conflicts {
 		files = append(files, conflict.File)
-		carried = append(carried, conflictFile{File: conflict.File, Content: conflict.Content})
+		if conflict.Link {
+			links = append(links, conflict.File)
+		}
+		carried = append(carried, conflictFile{File: conflict.File, Content: conflict.Content, Link: conflict.Link})
+	}
+	said := fmt.Sprintf("%s\n\n%d conflicted file(s): %s", result.Detail, len(files), strings.Join(files, ", "))
+	if len(links) > 0 {
+		// Its content was not read and it cannot be written through, so there is
+		// nothing for the agent to merge: only a person can fix it.
+		said += fmt.Sprintf("\n\nA symbolic link, not read and not resolvable here: %s. Tell the user: "+
+			"only they can fix it, by hand.", strings.Join(links, ", "))
+		if result.Rebasing {
+			said += " mnemo_rebase with action \"abort\" puts the store back as it was before the sync."
+		}
 	}
 	// The conflicted files come back with the answer rather than being left for
 	// the agent to read: it has to merge them, and a file it fetched separately
 	// could already be a different one.
-	return a.say("%s\n\n%d conflicted file(s): %s", result.Detail, len(files), strings.Join(files, ", ")).
+	return a.say("%s", said).
 		data(carried).
 		block(criterion.ConflictRule)
 }
@@ -69,6 +84,12 @@ func handleResolveConflict(ctx context.Context, call *Call, args Args) *answer {
 	}
 
 	if len(remaining) == 0 {
+		if !writable.Repo().Status().Rebasing {
+			// What collided was this machine's uncommitted changes, put back
+			// after a pull. There is no rebase, and mnemo_rebase would say so.
+			return a.say("Resolved '%s'. Nothing left conflicted, and no rebase is in progress, so there is "+
+				"nothing to continue: the merged files are uncommitted changes, which mnemo_commit records.", file)
+		}
 		return a.say("Resolved '%s'. Nothing left conflicted — call mnemo_rebase with action \"continue\".", file)
 	}
 	return a.say("Resolved '%s'. Still conflicted: %s.", file, strings.Join(remaining, ", "))
@@ -84,9 +105,15 @@ func handleRebase(ctx context.Context, call *Call, args Args) *answer {
 	if err != nil {
 		return a.from(err)
 	}
+	if !result.OK && result.Rebasing && len(result.Remaining) > 0 {
+		// Continuing too early, or a continue that stopped at the next commit
+		// that collides: either way the detail names the files, and the way on is
+		// the same as after a sync.
+		return a.refuse("%s Call mnemo_sync to get them with their contents, send each one back merged with "+
+			"mnemo_resolve_conflict, then call mnemo_rebase with action \"continue\" again.", result.Detail)
+	}
 	if !result.OK {
-		// Continuing with files still conflicted is the common mistake, and the
-		// detail names them. It is advice, not a fault.
+		// It is advice, not a fault.
 		return a.refuse("%s", result.Detail)
 	}
 	if gitx.RebaseAction(args.str("action")) == gitx.Abort {
@@ -96,6 +123,12 @@ func handleRebase(ctx context.Context, call *Call, args Args) *answer {
 		return a.say("%s\n\nWhat the hub sent is not merged: the next mnemo_sync will raise the same conflict. "+
 			"Tell the user in plain words that their other machines' memory has not arrived yet, and do not sync "+
 			"again until they have said how the two sides should merge.", result.Detail)
+	}
+	if len(result.Remaining) > 0 {
+		// The rebase finished; this machine's uncommitted changes, put back
+		// after it, collided.
+		return a.say("%s\n\nCall mnemo_sync to get them with their contents and send each one back merged with "+
+			"mnemo_resolve_conflict. Do not call mnemo_rebase again: there is no rebase left.", result.Detail)
 	}
 	return a.block(result.Detail)
 }

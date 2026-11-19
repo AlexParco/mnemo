@@ -1,0 +1,22 @@
+Breaks: a continue that stops at the next conflict answers with git's words, which say to run git rebase --skip — dropping a saved commit — and do not name the files.
+Must fail: go test ./internal/gitx -run '^TestAContinueThatStopsAgainNamesTheFiles$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -209,13 +209,13 @@
+ 	rebasing, remaining := r.Status().Rebasing, r.ConflictedFiles()
+ 	detail := res.Detail()
+ 	switch {
+-	case len(remaining) > 0 && rebasing:
++	case false && len(remaining) > 0 && rebasing:
+ 		// The next commit collided too. Git's own text says to run
+ 		// `git rebase --skip`, which drops that commit — a saved memory — and
+ 		// it does not say which files.
+ 		detail = "Continued, and stopped at the next commit that collides: " + strings.Join(remaining, ", ") +
+ 			". Resolve them, then continue again."
+-	case len(remaining) > 0:
++	case false && len(remaining) > 0:
+ 		// The rebase finished and the stashed uncommitted changes did not go
+ 		// back cleanly. Git says to run `git stash pop` or `drop`; neither helps.
+ 		detail = "The rebase finished, but this machine's uncommitted changes collided with it when they were " +

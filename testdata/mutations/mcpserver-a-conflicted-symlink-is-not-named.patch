@@ -1,0 +1,15 @@
+Breaks: a sync that met a conflicted symbolic link hands back an empty file with no word of why, and the agent merges nothing into it.
+Must fail: go test ./internal/mcpserver -run '^TestASyncNamesAConflictedSymlinkWithoutReadingIt$'
+
+diff --git a/internal/mcpserver/sync.go b/internal/mcpserver/sync.go
+--- a/internal/mcpserver/sync.go
++++ b/internal/mcpserver/sync.go
+@@ -54,7 +54,7 @@
+ 		carried = append(carried, conflictFile{File: conflict.File, Content: conflict.Content, Link: conflict.Link})
+ 	}
+ 	said := fmt.Sprintf("%s\n\n%d conflicted file(s): %s", result.Detail, len(files), strings.Join(files, ", "))
+-	if len(links) > 0 {
++	if false && len(links) > 0 {
+ 		// Its content was not read and it cannot be written through, so there is
+ 		// nothing for the agent to merge: only a person can fix it.
+ 		said += fmt.Sprintf("\n\nA symbolic link, not read and not resolvable here: %s. Tell the user: "+

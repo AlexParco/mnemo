@@ -1,0 +1,15 @@
+Breaks: a conflicted symbolic link is put through the secret scan before it is refused, so the refusal sends the user to edit, and continue from, a file only they can fix by hand.
+Must fail: go test ./internal/mcpserver -run '^TestResolvingASymlinkIsRefusedBeforeTheScan$'
+
+diff --git a/internal/store/sync.go b/internal/store/sync.go
+--- a/internal/store/sync.go
++++ b/internal/store/sync.go
+@@ -46,7 +46,7 @@
+ 		// a file that only they can fix by hand, and outside the store.
+ 		conflicts := s.repo.ReadConflicts()
+ 		for _, conflict := range conflicts {
+-			if conflict.File == filepath.Clean(file) && conflict.Link {
++			if false && conflict.File == filepath.Clean(file) && conflict.Link {
+ 				return refuse("'%s' is a symbolic link, or sits in a directory that leads outside the store, so "+
+ 					"it was not read and cannot be resolved here: the write would land wherever the link points. "+
+ 					"Nothing was written. Tell the user: only they can fix it, by hand.", file)

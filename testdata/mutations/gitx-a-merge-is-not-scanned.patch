@@ -1,0 +1,15 @@
+Breaks: the push scan reads no diff for a merge commit, so a line the merge added itself goes to the hub unscanned.
+Must fail: go test ./internal/gitx -run '^TestWhatAMergeAddsItselfIsScanned$'
+
+diff --git a/internal/gitx/secrets.go b/internal/gitx/secrets.go
+--- a/internal/gitx/secrets.go
++++ b/internal/gitx/secrets.go
+@@ -228,7 +228,7 @@
+ 	if !ok {
+ 		return nil
+ 	}
+-	diff, ok := r.Try("log", "-p", "--cc", "--root", "--format=", "--no-color", "--no-ext-diff", "--text",
++	diff, ok := r.Try("log", "-p", "--root", "--format=", "--no-color", "--no-ext-diff", "--text",
+ 		base+"..HEAD")
+ 	if !ok || diff == "" {
+ 		return nil

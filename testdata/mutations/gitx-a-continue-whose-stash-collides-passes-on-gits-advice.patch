@@ -1,0 +1,15 @@
+Breaks: a continue whose stashed changes collide when they are put back answers with git's words, which say to run git stash, instead of saying the rebase is over.
+Must fail: go test ./internal/gitx -run '^TestAContinueWhoseStashedChangesCollide$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -215,7 +215,7 @@
+ 		// it does not say which files.
+ 		detail = "Continued, and stopped at the next commit that collides: " + strings.Join(remaining, ", ") +
+ 			". Resolve them, then continue again."
+-	case len(remaining) > 0:
++	case false && len(remaining) > 0:
+ 		// The rebase finished and the stashed uncommitted changes did not go
+ 		// back cleanly. Git says to run `git stash pop` or `drop`; neither helps.
+ 		detail = "The rebase finished, but this machine's uncommitted changes collided with it when they were " +

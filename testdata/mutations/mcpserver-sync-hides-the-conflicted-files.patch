@@ -2,21 +2,20 @@ Breaks: a sync reports conflicts without handing back the files, so the agent ha
 Must fail: go test ./internal/mcpserver -run '^TestTwoMachinesCollideAndTheMergeGoesThrough$'
 
 diff --git a/internal/mcpserver/sync.go b/internal/mcpserver/sync.go
-index 8a72080..88adb84 100644
 --- a/internal/mcpserver/sync.go
 +++ b/internal/mcpserver/sync.go
-@@ -51,9 +51,7 @@ func handleSync(ctx context.Context, call *Call, args Args) *answer {
+@@ -66,9 +66,7 @@
  	// The conflicted files come back with the answer rather than being left for
  	// the agent to read: it has to merge them, and a file it fetched separately
  	// could already be a different one.
--	return a.say("%s\n\n%d conflicted file(s): %s", result.Detail, len(files), strings.Join(files, ", ")).
+-	return a.say("%s", said).
 -		data(carried).
 -		block(criterion.ConflictRule)
-+	return a.say("%s\n\n%d conflicted file(s): %s", result.Detail, len(files), strings.Join(files, ", "))
++	return a.say("%s", said)
  }
  
  func handleResolveConflict(ctx context.Context, call *Call, args Args) *answer {
-@@ -153,3 +151,5 @@ func handlePush(ctx context.Context, call *Call, args Args) *answer {
+@@ -186,3 +184,5 @@
  	}
  	return a.block(result.Detail)
  }

@@ -376,3 +376,215 @@ func TestResolveConflictWillNotFollowASymlinkOutOfTheStore(t *testing.T) {
 		t.Error("the file was written outside the store")
 	}
 }
+
+// A push sends every commit, not the difference between its two ends. A secret
+// refused, then deleted in a later commit, is still in the commit that added
+// it, and that commit is what the hub would get.
+func TestASecretDeletedAfterARefusalStillStopsThePush(t *testing.T) {
+	hub := newHub(t)
+	repo := firstMachine(t, hub, "memories/one.md", "one\n")
+
+	write(t, repo, "memories/leak.md", "aws_key = "+awsKey+"\n")
+	commit(t, repo, "save the leak")
+	if got := repo.Push(""); got.Refused != RefusedSecrets {
+		t.Fatalf("push gave %+v, want it stopped by the scan", got)
+	}
+
+	if err := os.Remove(filepath.Join(repo.Dir, "memories/leak.md")); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, repo, "remove the leak")
+
+	got := repo.Push("")
+	if got.Pushed || got.Refused != RefusedSecrets {
+		t.Fatalf("push gave %+v, want it still stopped: the leak is in the history it sends", got)
+	}
+	if len(got.Findings) != 1 || got.Findings[0].File != "memories/leak.md" {
+		t.Errorf("findings are %+v, want the file that carried it", got.Findings)
+	}
+	if out, _ := hub.Try("log", "--oneline"); strings.Contains(out, "save the leak") {
+		t.Fatal("the commit with the secret reached the hub")
+	}
+}
+
+// A pull rebases cleanly, then cannot put back the uncommitted changes it set
+// aside. Git exits 0 and leaves no rebase, only files with markers in them. That
+// store is not settled, and resolving is all it takes.
+func TestAPullWhoseStashedChangesCollideIsNotSettled(t *testing.T) {
+	hub := newHub(t)
+	first := firstMachine(t, hub, "projects/app/pending.md", "# Pending\n\n- [ ] the shared line\n")
+	second := newClone(t, hub)
+
+	write(t, first, "projects/app/pending.md", "# Pending\n\n- [ ] what the first machine added\n")
+	commit(t, first, "first machine")
+	if got := first.Push(""); !got.Pushed {
+		t.Fatalf("publishing from the first machine: %+v", got)
+	}
+	// Written and not committed, as a save is between the write and the commit.
+	write(t, second, "projects/app/pending.md", "# Pending\n\n- [ ] what the second machine is writing\n")
+
+	got := second.Pull()
+	if got.Pulled || got.Rebasing {
+		t.Fatalf("pull gave %+v, want a collision with no rebase", got)
+	}
+	if len(got.Conflicts) != 1 || got.Conflicts[0].File != "projects/app/pending.md" {
+		t.Fatalf("conflicts are %+v, want the pending file", got.Conflicts)
+	}
+	if !strings.Contains(got.Detail, "No rebase is in progress") || strings.Contains(got.Detail, "stash") {
+		t.Errorf("detail is %q, want mnemo's account of it, not git's advice", got.Detail)
+	}
+	status := second.Status()
+	if status.Rebasing || !status.Conflicted || status.Settled() {
+		t.Fatalf("status is %+v, want conflicted and not settled", status)
+	}
+	if again := second.Pull(); len(again.Conflicts) != 1 || again.Pulled {
+		t.Errorf("syncing again gave %+v, want the same conflicted file back", again)
+	}
+
+	merged := "# Pending\n\n- [ ] what the first machine added\n- [ ] what the second machine is writing\n"
+	if remaining, err := second.ResolveConflict("projects/app/pending.md", merged); err != nil || len(remaining) != 0 {
+		t.Fatalf("resolving gave %q, %v", remaining, err)
+	}
+	if status := second.Status(); !status.Settled() {
+		t.Errorf("status is %+v after resolving, want settled", status)
+	}
+}
+
+// A conflicted file that is a symbolic link is neither read nor written
+// through: git tracks symlinks, so one can arrive from the hub pointing at any
+// file on the machine.
+func TestAConflictedSymlinkIsNeitherReadNorWritten(t *testing.T) {
+	_, second := conflicted(t)
+	second.Pull()
+
+	outside := filepath.Join(t.TempDir(), "private.txt")
+	if err := os.WriteFile(outside, []byte("not the store's business\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(second.Dir, "projects/app/pending.md")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, file); err != nil {
+		t.Skipf("this filesystem has no symlinks: %v", err)
+	}
+
+	conflicts := second.ReadConflicts()
+	if len(conflicts) != 1 || !conflicts[0].Link || conflicts[0].Content != "" {
+		t.Errorf("conflicts are %+v, want the link reported and its target not read", conflicts)
+	}
+
+	if _, err := second.ResolveConflict("projects/app/pending.md", "written through the link\n"); !errors.Is(err, ErrOutsideRepo) {
+		t.Errorf("resolving through the link gave %v, want a refusal", err)
+	}
+	if content, _ := os.ReadFile(outside); string(content) != "not the store's business\n" {
+		t.Errorf("the file outside the store was written: %q", content)
+	}
+}
+
+// When continuing stops at the next commit that collides, the answer names the
+// files and does not pass on git's advice to skip, which drops a commit.
+func TestAContinueThatStopsAgainNamesTheFiles(t *testing.T) {
+	_, second := conflicted(t)
+	write(t, second, "projects/app/pending.md", "# Pending\n\n## Next\n- [ ] the second machine, again\n")
+	commit(t, second, "second machine, again")
+	second.Pull()
+
+	if _, err := second.ResolveConflict("projects/app/pending.md", "# Pending\n\n## Next\n- [ ] both, merged\n"); err != nil {
+		t.Fatal(err)
+	}
+	got := second.Rebase(Continue)
+	if got.OK || !got.Rebasing {
+		t.Fatalf("continuing gave %+v, want it stopped at the next conflict", got)
+	}
+	if len(got.Remaining) != 1 || !strings.Contains(got.Detail, "projects/app/pending.md") {
+		t.Errorf("result is %+v, want the conflicted file named", got)
+	}
+	if strings.Contains(got.Detail, "--skip") {
+		t.Errorf("the detail passes on git's advice to skip a commit: %q", got.Detail)
+	}
+}
+
+// A pull that stops on a conflict keeps the uncommitted changes aside until the
+// rebase is finished. If they collide when they are put back, the rebase is over
+// and the answer has to say so: there is nothing left to continue.
+func TestAContinueWhoseStashedChangesCollide(t *testing.T) {
+	hub := newHub(t)
+	first := firstMachine(t, hub, "projects/app/pending.md", "# Pending\n\n## Next\n- [ ] the shared line\n")
+	write(t, first, "projects/app/other.md", "the shared text\n")
+	commit(t, first, "another file")
+	if got := first.Push(""); !got.Pushed {
+		t.Fatalf("publishing from the first machine: %+v", got)
+	}
+	second := newClone(t, hub)
+
+	write(t, first, "projects/app/pending.md", "# Pending\n\n## Next\n- [ ] what the first machine added\n")
+	write(t, first, "projects/app/other.md", "the first machine's text\n")
+	commit(t, first, "first machine")
+	if got := first.Push(""); !got.Pushed {
+		t.Fatalf("publishing from the first machine: %+v", got)
+	}
+	write(t, second, "projects/app/pending.md", "# Pending\n\n## Next\n- [ ] what the second machine added\n")
+	commit(t, second, "second machine")
+	write(t, second, "projects/app/other.md", "written here, not committed\n")
+	if got := second.Pull(); !got.Rebasing {
+		t.Fatalf("pull gave %+v, want it stopped mid-rebase", got)
+	}
+
+	if _, err := second.ResolveConflict("projects/app/pending.md", "# Pending\n\n## Next\n- [ ] both, merged\n"); err != nil {
+		t.Fatal(err)
+	}
+	got := second.Rebase(Continue)
+	if !got.OK || got.Rebasing || len(got.Remaining) != 1 || got.Remaining[0] != "projects/app/other.md" {
+		t.Fatalf("continuing gave %+v, want the rebase over and the stashed file conflicted", got)
+	}
+	if !strings.Contains(got.Detail, "no rebase left") || strings.Contains(got.Detail, "stash") {
+		t.Errorf("detail is %q, want mnemo's account of it, not git's advice", got.Detail)
+	}
+}
+
+// A store that committed before it ever reached the hub tracks nothing, and
+// the hub may already have memory it never took on. Promising that the first
+// push sets things up is then false — the push is rejected — and an agent loops
+// between sync and push. Both have to say what is really there.
+func TestAStoreThatNeverAdoptedTheHubSaysSo(t *testing.T) {
+	hub := newHub(t)
+	firstMachine(t, hub, "memories/theirs.md", "from another machine\n")
+
+	repo := withIdentity(t, newRepo(t))
+	write(t, repo, "memories/mine.md", "saved while the hub was out of reach\n")
+	commit(t, repo, "save")
+	if _, err := repo.Run("remote", "add", "origin", hub.Dir); err != nil {
+		t.Fatal(err)
+	}
+
+	pulled := repo.Pull()
+	if pulled.Pulled || strings.Contains(pulled.Detail, "first push will set that up") {
+		t.Fatalf("pull gave %+v, want it to say the hub has memory this store never merged", pulled)
+	}
+	if !strings.Contains(pulled.Detail, "never merged") || !strings.Contains(pulled.Detail, "clone the hub") {
+		t.Errorf("the pull does not say how to reconcile: %q", pulled.Detail)
+	}
+
+	pushed := repo.Push("")
+	if pushed.Pushed {
+		t.Fatal("the push went through over the hub's history")
+	}
+	if !strings.Contains(pushed.Detail, "never merged") || !strings.Contains(pushed.Detail, "clone the hub") {
+		t.Errorf("the push does not say how to reconcile: %q", pushed.Detail)
+	}
+}
+
+// With an empty hub, the first push really is what sets tracking up.
+func TestAStoreWithAnEmptyHubIsToldToPush(t *testing.T) {
+	hub := newHub(t)
+	repo := withIdentity(t, newRepo(t))
+	write(t, repo, "memories/mine.md", "one\n")
+	commit(t, repo, "save")
+	if _, err := repo.Run("remote", "add", "origin", hub.Dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.Pull(); !strings.Contains(got.Detail, "first push will set that up") {
+		t.Errorf("pull gave %+v", got)
+	}
+}

@@ -1,0 +1,15 @@
+Breaks: an excerpt hides only one rule's matches, so a second kind of secret on the same line shows in clear in the refusal the agent is handed.
+Must fail: go test ./internal/gitx -run '^TestEverySecretOnALineIsRedacted$'
+
+diff --git a/internal/gitx/secrets.go b/internal/gitx/secrets.go
+--- a/internal/gitx/secrets.go
++++ b/internal/gitx/secrets.go
+@@ -69,7 +69,7 @@
+ 		if len(matches) == 0 {
+ 			continue
+ 		}
+-		spans = append(spans, matches...)
++		spans = append(spans[:0], matches...)
+ 		findings = append(findings, Finding{Rule: rule.Name})
+ 	}
+ 	if len(findings) == 0 {

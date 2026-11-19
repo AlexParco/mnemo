@@ -1,0 +1,15 @@
+Breaks: git runs with GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE as inherited, so mnemo started from a hook commits memory into whichever repository they name.
+Must fail: go test ./internal/gitx -run '^TestTheEnvironmentDoesNotPointGitElsewhere$'
+
+diff --git a/internal/gitx/gitx.go b/internal/gitx/gitx.go
+--- a/internal/gitx/gitx.go
++++ b/internal/gitx/gitx.go
+@@ -94,7 +94,7 @@
+ 	for _, kv := range os.Environ() {
+ 		name, _, _ := strings.Cut(kv, "=")
+ 		// Upper-cased because Windows matches names regardless of case.
+-		if !slices.Contains(relocating, strings.ToUpper(name)) {
++		if true || !slices.Contains(relocating, strings.ToUpper(name)) {
+ 			env = append(env, kv)
+ 		}
+ 	}

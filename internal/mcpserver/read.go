@@ -34,10 +34,24 @@ const midMerge = "This store is mid-merge: a sync left a rebase in progress, so 
 	"their contents, send each one back merged with mnemo_resolve_conflict, then call mnemo_rebase with action " +
 	"\"continue\". mnemo_status says where things stand."
 
+// unmerged is what they say when a sync left files conflicted with no rebase:
+// the pull went through and the uncommitted changes it had set aside collided
+// with it when they were put back.
+const unmerged = "This store has files left conflicted: a sync brought in the hub's work, and this machine's " +
+	"uncommitted changes collided with it, so those files carry conflict markers and anything read from them now " +
+	"would be half a merge. Call mnemo_sync to get the conflicted files with their contents and send each one " +
+	"back merged with mnemo_resolve_conflict. No rebase is in progress, so there is nothing to continue."
+
 // settled reports whether the store can be read from, and the refusal when not.
 func (c *Call) settled() (bool, string) {
-	if c.storeExists() && c.repo().Status().Rebasing {
+	if !c.storeExists() {
+		return true, ""
+	}
+	switch status := c.repo().Status(); {
+	case status.Rebasing:
 		return false, midMerge
+	case status.Conflicted:
+		return false, unmerged
 	}
 	return true, ""
 }
@@ -90,13 +104,21 @@ func handleStatus(ctx context.Context, call *Call, args Args) *answer {
 		} else {
 			lines = append(lines, "unpushed commits: unknown (no upstream)")
 		}
-		if status.Rebasing {
-			// The one line that tells a fresh session it has to finish something
-			// before anything else works, so it names what to call.
+		// The one line that tells a fresh session it has to finish something
+		// before anything else works, so it names what to call. With no rebase
+		// there is nothing to continue, and mnemo_rebase would only say so.
+		switch {
+		case status.Rebasing:
 			lines = append(lines, "warning: a rebase is in progress — this store is half-merged and what you "+
 				"read from it may contain conflict markers. Call mnemo_sync for the conflicted files with their "+
 				"contents, send each one back with mnemo_resolve_conflict, then call mnemo_rebase with action "+
 				"\"continue\". Nothing can be written until that finishes.")
+		case !status.Settled():
+			lines = append(lines, "warning: files are left conflicted — a sync brought in the hub's work and "+
+				"this machine's uncommitted changes collided with it, so what you read from them may contain "+
+				"conflict markers. Call mnemo_sync for the conflicted files with their contents and send each "+
+				"one back with mnemo_resolve_conflict. No rebase is in progress, so there is nothing to "+
+				"continue. Nothing can be written until that is done.")
 		}
 		overview := memory.BuildOverview(call.StoreDir)
 		lines = append(lines, fmt.Sprintf("projects: %d · memories: %d",

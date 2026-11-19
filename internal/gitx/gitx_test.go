@@ -315,3 +315,38 @@ func TestCommitWithoutIdentityFails(t *testing.T) {
 		t.Fatalf("committing with no identity gave %v, want a git error the caller can explain", err)
 	}
 }
+
+// git obeys GIT_DIR and its companions over -C. mnemo started from a git hook,
+// or from a shell that exported them, would otherwise commit memory into
+// whichever repository they name.
+func TestTheEnvironmentDoesNotPointGitElsewhere(t *testing.T) {
+	store := withIdentity(t, newRepo(t))
+	other := New(t.TempDir())
+	if err := other.Init(); err != nil {
+		t.Fatal(err)
+	}
+	withIdentity(t, other)
+	write(t, other, "code.go", "package code\n")
+	commit(t, other, "code")
+	before, _ := other.Try("rev-parse", "HEAD")
+
+	t.Setenv("GIT_DIR", filepath.Join(other.Dir, ".git"))
+	t.Setenv("GIT_WORK_TREE", other.Dir)
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other.Dir, ".git", "index"))
+
+	write(t, store, "memories/note.md", "a memory\n")
+	commit(t, store, "save")
+
+	t.Setenv("GIT_DIR", "")
+	t.Setenv("GIT_WORK_TREE", "")
+	t.Setenv("GIT_INDEX_FILE", "")
+	os.Unsetenv("GIT_DIR")
+	os.Unsetenv("GIT_WORK_TREE")
+	os.Unsetenv("GIT_INDEX_FILE")
+	if after, _ := other.Try("rev-parse", "HEAD"); after != before {
+		t.Fatal("the commit landed in the repository the environment named")
+	}
+	if files, _ := store.Try("ls-files"); files != "memories/note.md" {
+		t.Errorf("the store holds %q, want the memory", files)
+	}
+}

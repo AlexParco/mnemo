@@ -1,0 +1,16 @@
+Breaks: a `+++` or `---` inside a hunk is skipped as a header, so an added line whose text starts with `++` or `--` is never scanned and every line number after it is off.
+Must fail: go test ./internal/gitx -run '^TestAnAddedLineThatStartsWithPlusesIsScanned$'
+
+diff --git a/internal/gitx/secrets.go b/internal/gitx/secrets.go
+--- a/internal/gitx/secrets.go
++++ b/internal/gitx/secrets.go
+@@ -157,6 +157,9 @@
+ 			}
+ 			continue
+ 		}
++		if strings.HasPrefix(raw, "+++") || strings.HasPrefix(raw, "---") {
++			continue
++		}
+ 		if strings.HasPrefix(raw, "\\") {
+ 			continue // "\ No newline at end of file" is not a line of the file
+ 		}

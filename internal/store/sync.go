@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/AlexParco/mnemo/internal/gitx"
@@ -42,17 +41,36 @@ func (s *Store) Sync(ctx context.Context) (gitx.SyncResult, error) {
 func (s *Store) ResolveConflict(ctx context.Context, file, content string) ([]string, error) {
 	var remaining []string
 	err := s.hold(ctx, func() error {
+		// A symbolic link is refused first, with what it is: gitx would refuse
+		// it anyway, but after the scan, whose refusal would have the user edit
+		// a file that only they can fix by hand, and outside the store.
+		conflicts := s.repo.ReadConflicts()
+		for _, conflict := range conflicts {
+			if conflict.File == filepath.Clean(file) && conflict.Link {
+				return refuse("'%s' is a symbolic link, or sits in a directory that leads outside the store, so "+
+					"it was not read and cannot be resolved here: the write would land wherever the link points. "+
+					"Nothing was written. Tell the user: only they can fix it, by hand.", file)
+			}
+		}
 		// The write-time wording is wrong here. A merged file carries content
 		// from the hub, which is already saved on another machine, so "keep the
 		// value where secrets belong and save a note instead" reads as an
 		// instruction to delete a memory in order to make the call succeed.
-		if findings := newFindings(s.Dir, file, content); len(findings) > 0 {
+		if findings := newFindings(conflicts, file, content); len(findings) > 0 {
+			// What the user can do next depends on whether a rebase is waiting:
+			// an autostash that collided leaves no rebase to continue or abort.
+			next := "they can edit the file themselves and then have you call mnemo_rebase \"continue\", or " +
+				"have you call mnemo_rebase \"abort\" to put the store back as it was before the sync."
+			if !s.repo.Status().Rebasing {
+				next = "no rebase is in progress, so only they can finish it: edit the file in the store so it " +
+					"carries no conflict markers, stage it with git add, and then have you call mnemo_commit. " +
+					"Git keeps this machine's uncommitted changes in its stash."
+			}
 			return refuse("'%s' was not written: line %d of the merged text matches %s. That text may have come "+
 				"in from the hub, in which case it is already saved on another machine — deleting it here would "+
 				"destroy a memory, not protect a secret. Do NOT remove the line to make this call succeed. Stop "+
-				"and tell the user which line and which rule, never the value: they can edit the file themselves "+
-				"and then have you call mnemo_rebase \"continue\", or have you call mnemo_rebase \"abort\" to "+
-				"put the store back as it was before the sync.", file, findings[0].Line, findings[0].Rule)
+				"and tell the user which line and which rule, never the value: %s", file, findings[0].Line,
+				findings[0].Rule, next)
 		}
 		var err error
 		remaining, err = s.repo.ResolveConflict(file, content)
@@ -83,13 +101,24 @@ func (s *Store) ResolveConflict(ctx context.Context, file, content string) ([]st
 // already in the user's memory. Refusing the merge for one of those would leave
 // the machine unable to finish the rebase and unable to ever pull again, with no
 // way out but abort. What matters is a value the agent is adding now.
-func newFindings(dir, file, merged string) []gitx.Finding {
-	before, err := os.ReadFile(filepath.Join(dir, filepath.Clean(file)))
-	if err != nil {
+//
+// The file as it stands comes from the conflicts gitx read, never from the
+// path as given, so what is read is only ever a file a sync left conflicted,
+// inside the store and not a link: a link's target is never scanned, and how a
+// scan came out cannot say what that file holds. A path with no such file has
+// no side to compare with, so all of the merged text counts as new.
+func newFindings(conflicts []gitx.Conflict, file, merged string) []gitx.Finding {
+	before, found := "", false
+	for _, conflict := range conflicts {
+		if conflict.File == filepath.Clean(file) && !conflict.Link {
+			before, found = conflict.Content, true
+		}
+	}
+	if !found {
 		return gitx.ScanContent(file, merged)
 	}
 	existing := map[string]bool{}
-	for _, f := range gitx.ScanContent(file, string(before)) {
+	for _, f := range gitx.ScanContent(file, before) {
 		existing[f.Rule+"\x00"+f.Excerpt] = true
 	}
 	var added []gitx.Finding

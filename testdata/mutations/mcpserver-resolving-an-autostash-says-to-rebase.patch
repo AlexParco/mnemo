@@ -1,0 +1,15 @@
+Breaks: resolving the last file an autostash left conflicted says to call mnemo_rebase, which answers that no rebase is in progress, and the merge is never committed.
+Must fail: go test ./internal/mcpserver -run '^TestUncommittedChangesThatCollideWithASync$'
+
+diff --git a/internal/mcpserver/sync.go b/internal/mcpserver/sync.go
+--- a/internal/mcpserver/sync.go
++++ b/internal/mcpserver/sync.go
+@@ -84,7 +84,7 @@
+ 	}
+ 
+ 	if len(remaining) == 0 {
+-		if !writable.Repo().Status().Rebasing {
++		if false && !writable.Repo().Status().Rebasing {
+ 			// What collided was this machine's uncommitted changes, put back
+ 			// after a pull. There is no rebase, and mnemo_rebase would say so.
+ 			return a.say("Resolved '%s'. Nothing left conflicted, and no rebase is in progress, so there is "+

@@ -11,9 +11,10 @@ import (
 
 // The secret scan. Nothing leaves the machine without passing it.
 //
-// Only added lines are scanned. With the hub's branch as the base, those are
-// exactly what this push would publish; removed and context lines are already on
-// the hub, and flagging them would block every future push over an old leak.
+// Only added lines are scanned, in every commit the push would send. With the
+// hub's branch as the base, those are exactly what this push would publish;
+// removed and context lines are already on the hub, and flagging them would
+// block every future push over an old leak.
 
 // emptyTree is git's constant for a tree with nothing in it. It is the base when
 // nothing has been pushed yet, so a first push scans the whole history.
@@ -37,28 +38,77 @@ var Rules = []Rule{
 	// The value has to be an unbroken token of at least twelve characters. A
 	// looser rule fires on ordinary engineering prose, such as a note saying to
 	// rotate a token every fifteen minutes.
-	{"credential assignment", regexp.MustCompile(`(?i)\b(?:password|passwd|secret|token|api[-_]?key)["'\s]*[:=]["'\s]*([A-Za-z0-9+/_.-]{12,})`)},
+	//
+	// The keyword may close a name and open one: `_` is a word character, so a
+	// \b alone misses DB_PASSWORD, OPENAI_API_KEY and GITHUB_TOKEN — the way
+	// most credentials are actually written down — and SECRET_KEY as well.
+	{"credential assignment", regexp.MustCompile(`(?i)(?:\b|_)(?:password|passwd|secret|token|api[-_]?key)(?:_[a-z0-9]+)*["'\s]*[:=]["'\s]*([A-Za-z0-9+/_.-]{12,})`)},
 }
 
 // A Finding is one place a push would publish something that looks secret.
 type Finding struct {
 	Rule string
 	File string
-	// Line is the line number in the file as it would be pushed.
+	// Line is the line number in the file as the commit that added it left it.
 	Line int
 	// Excerpt is the line with the match replaced. It never carries the secret.
 	Excerpt string
 }
 
-// mask keeps the shape and drops the payload. A finding travels through an agent
-// transcript, so echoing the secret would be its own leak.
-func mask(line, match string) string {
+// scanLine applies every rule to one line and reports, for each rule that
+// fires, one finding without a place yet.
+//
+// Every finding on the line carries the same excerpt, with every match of every
+// rule redacted. Hiding only the match a finding is about would show the rest in
+// clear: a second key on the same line, or the same key twice.
+func scanLine(line string) []Finding {
+	var spans [][]int
+	var findings []Finding
+	for _, rule := range Rules {
+		matches := rule.Pattern.FindAllStringIndex(line, -1)
+		if len(matches) == 0 {
+			continue
+		}
+		spans = append(spans, matches...)
+		findings = append(findings, Finding{Rule: rule.Name})
+	}
+	if len(findings) == 0 {
+		return nil
+	}
+	excerpt := redact(line, spans)
+	for i := range findings {
+		findings[i].Excerpt = excerpt
+	}
+	return findings
+}
+
+// redact keeps the shape and drops the payload. A finding travels through an
+// agent transcript, so echoing the secret would be its own leak. Spans that
+// overlap — a token inside a credential assignment — are hidden as one.
+func redact(line string, spans [][]int) string {
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	var b strings.Builder
+	done := 0
+	for i := 0; i < len(spans); {
+		start, end := spans[i][0], spans[i][1]
+		for i++; i < len(spans) && spans[i][0] < end; i++ {
+			end = max(end, spans[i][1])
+		}
+		b.WriteString(line[done:start])
+		b.WriteString(mask(line[start:end]))
+		done = end
+	}
+	b.WriteString(line[done:])
+	return truncate(strings.TrimSpace(b.String()), 200)
+}
+
+// mask is what stands in for one match.
+func mask(match string) string {
 	shown := "…"
 	if runes := []rune(match); len(runes) > 8 {
 		shown = string(runes[:3]) + "…" + string(runes[len(runes)-2:])
 	}
-	replaced := strings.Replace(line, match, "[redacted "+strconv.Itoa(len([]rune(match)))+" chars: "+shown+"]", 1)
-	return truncate(strings.TrimSpace(replaced), 200)
+	return "[redacted " + strconv.Itoa(len([]rune(match))) + " chars: " + shown + "]"
 }
 
 func truncate(s string, limit int) string {
@@ -70,43 +120,59 @@ func truncate(s string, limit int) string {
 
 var (
 	fileHeader = regexp.MustCompile(`^\+\+\+ b/(.*)$`)
-	hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@`)
+	// A combined diff, which is how a merge commit shows what it changed itself,
+	// opens its hunks with one @ per side plus one: @@@ for two parents.
+	hunkHeader = regexp.MustCompile(`^(@@+) (?:-\d+(?:,\d+)? )+\+(\d+)(?:,\d+)? @@+`)
 )
 
-// ScanDiff reads a unified diff and reports what its added lines would publish.
+// ScanDiff reads a unified diff, or several back to back, and reports what its
+// added lines would publish.
+//
+// `---` and `+++` are headers only between a file's `diff` line and its first
+// hunk. Inside a hunk they are content: an added line whose text starts with
+// `++` reads as `+++…`, and skipping it would let it through unscanned and shift
+// every line number after it.
 func ScanDiff(diff string) []Finding {
 	var findings []Finding
 	file := "?"
 	line := 0
+	inHunk := false
+	// width is how many columns of +, - and space open a line: one per parent.
+	width := 1
 
 	for _, raw := range strings.Split(diff, "\n") {
-		if m := fileHeader.FindStringSubmatch(raw); m != nil {
-			file = m[1]
+		if strings.HasPrefix(raw, "diff ") {
+			inHunk = false
 			continue
 		}
 		if m := hunkHeader.FindStringSubmatch(raw); m != nil {
-			line, _ = strconv.Atoi(m[1])
+			line, _ = strconv.Atoi(m[2])
+			width = len(m[1]) - 1
+			inHunk = true
 			continue
 		}
-		if strings.HasPrefix(raw, "---") || strings.HasPrefix(raw, "+++") {
+		if !inHunk {
+			if m := fileHeader.FindStringSubmatch(raw); m != nil {
+				file = m[1]
+			}
 			continue
 		}
+		if strings.HasPrefix(raw, "\\") {
+			continue // "\ No newline at end of file" is not a line of the file
+		}
+		if len(raw) < width {
+			raw += strings.Repeat(" ", width-len(raw))
+		}
+		marks, content := raw[:width], raw[width:]
 		switch {
-		case strings.HasPrefix(raw, "+"):
-			content := raw[1:]
-			for _, rule := range Rules {
-				if m := rule.Pattern.FindString(content); m != "" {
-					findings = append(findings, Finding{
-						Rule:    rule.Name,
-						File:    file,
-						Line:    line,
-						Excerpt: mask(content, m),
-					})
-				}
+		case strings.Contains(marks, "-"):
+			// A removed line is already on the hub; this push does not publish it.
+		case strings.Contains(marks, "+"):
+			for _, f := range scanLine(content) {
+				f.File, f.Line = file, line
+				findings = append(findings, f)
 			}
 			line++
-		case strings.HasPrefix(raw, "-"):
-			// A removed line is already on the hub; this push does not publish it.
 		default:
 			line++ // a context line, which advances the new file's numbering
 		}
@@ -124,15 +190,9 @@ func ScanDiff(diff string) []Finding {
 func ScanContent(file, content string) []Finding {
 	var findings []Finding
 	for i, line := range strings.Split(content, "\n") {
-		for _, rule := range Rules {
-			if m := rule.Pattern.FindString(line); m != "" {
-				findings = append(findings, Finding{
-					Rule:    rule.Name,
-					File:    file,
-					Line:    i + 1,
-					Excerpt: mask(line, m),
-				})
-			}
+		for _, f := range scanLine(line) {
+			f.File, f.Line = file, i+1
+			findings = append(findings, f)
 		}
 	}
 	return findings
@@ -156,12 +216,20 @@ func (r *Repo) PushBase() (string, bool) {
 }
 
 // ScanRange scans everything a push would publish.
+//
+// That is every commit, not the difference between the hub and HEAD: a push
+// sends the history, so a secret one commit added and a later one deleted is on
+// the hub all the same, and a diff of the two ends never shows it. Each commit is
+// read as its own change — a merge as the combined diff of what it changed
+// itself (--cc), the first commit against nothing (--root, whatever log.showRoot
+// says). A tree as the base of the range, the first push's, excludes nothing.
 func (r *Repo) ScanRange() []Finding {
 	base, ok := r.PushBase()
 	if !ok {
 		return nil
 	}
-	diff, ok := r.Try("diff", "--no-color", "--no-ext-diff", "--text", base, "HEAD")
+	diff, ok := r.Try("log", "-p", "--cc", "--root", "--format=", "--no-color", "--no-ext-diff", "--text",
+		base+"..HEAD")
 	if !ok || diff == "" {
 		return nil
 	}

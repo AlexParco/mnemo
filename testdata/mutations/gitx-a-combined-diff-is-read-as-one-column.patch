@@ -1,0 +1,15 @@
+Breaks: a merge's combined diff is read with one column of marks, so a line removed from the second side counts as context and every finding after it names the wrong line.
+Must fail: go test ./internal/gitx -run '^TestACombinedDiffIsReadColumnByColumn$'
+
+diff --git a/internal/gitx/secrets.go b/internal/gitx/secrets.go
+--- a/internal/gitx/secrets.go
++++ b/internal/gitx/secrets.go
+@@ -147,7 +147,7 @@
+ 		}
+ 		if m := hunkHeader.FindStringSubmatch(raw); m != nil {
+ 			line, _ = strconv.Atoi(m[2])
+-			width = len(m[1]) - 1
++			width = 1 + 0*len(m[1])
+ 			inHunk = true
+ 			continue
+ 		}

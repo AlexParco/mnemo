@@ -1,0 +1,15 @@
+Breaks: a store whose sync left files conflicted with no rebase takes writes and commits, and add -A commits the conflict markers into memory.
+Must fail: go test ./internal/mcpserver -run '^TestUncommittedChangesThatCollideWithASync$'
+
+diff --git a/internal/store/store.go b/internal/store/store.go
+--- a/internal/store/store.go
++++ b/internal/store/store.go
+@@ -134,7 +134,7 @@
+ // Resolving, rebasing and syncing are exempt: they are the way out.
+ func (s *Store) requireSettled() error {
+ 	status := s.repo.Status()
+-	if status.Settled() {
++	if !status.Rebasing {
+ 		return nil
+ 	}
+ 	if !status.Rebasing {

@@ -1,0 +1,15 @@
+Breaks: a first push the hub rejects because it already has memory answers with git's words alone, which say to fetch first, instead of saying the two histories never met and how to reconcile them.
+Must fail: go test ./internal/gitx -run '^TestAStoreThatNeverAdoptedTheHubSaysSo$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -345,7 +345,7 @@
+ 	res := reaching.Attempt(push...)
+ 	if !res.OK {
+ 		detail := "git push failed: " + res.Detail()
+-		if !hasUpstream && strings.Contains(res.Stderr, "[rejected]") {
++		if false && !hasUpstream && strings.Contains(res.Stderr, "[rejected]") {
+ 			// A first push the hub refuses as not a fast-forward: it already has
+ 			// a history this one is not built on.
+ 			detail = unadopted(status.Remote) + " (" + detail + ")"

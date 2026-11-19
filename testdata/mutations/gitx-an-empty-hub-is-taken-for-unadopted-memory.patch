@@ -1,0 +1,15 @@
+Breaks: a store wired to an empty hub is told the hub has memory it never merged, so the agent sends the user to reconcile by hand what the first push would have set up.
+Must fail: go test ./internal/gitx -run '^TestAStoreWithAnEmptyHubIsToldToPush$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -129,7 +129,7 @@
+ 		branch = "main"
+ 	}
+ 	_, ok := r.Try("rev-parse", "-q", "--verify", "refs/remotes/origin/"+branch)
+-	return ok
++	return ok || true
+ }
+ 
+ // unadopted is what a store is told when it tracks nothing and the hub already

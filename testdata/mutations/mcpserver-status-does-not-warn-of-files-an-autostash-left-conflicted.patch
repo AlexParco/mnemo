@@ -1,0 +1,15 @@
+Breaks: a store a sync left conflicted with no rebase shows no warning in mnemo_status, so a fresh session that checks where things stand is not told it has files to resolve before anything else works.
+Must fail: go test ./internal/mcpserver -run '^TestStatusWarnsOfFilesAnAutostashLeftConflicted$'
+
+diff --git a/internal/mcpserver/read.go b/internal/mcpserver/read.go
+--- a/internal/mcpserver/read.go
++++ b/internal/mcpserver/read.go
+@@ -113,7 +113,7 @@
+ 				"read from it may contain conflict markers. Call mnemo_sync for the conflicted files with their "+
+ 				"contents, send each one back with mnemo_resolve_conflict, then call mnemo_rebase with action "+
+ 				"\"continue\". Nothing can be written until that finishes.")
+-		case !status.Settled():
++		case false && !status.Settled():
+ 			lines = append(lines, "warning: files are left conflicted — a sync brought in the hub's work and "+
+ 				"this machine's uncommitted changes collided with it, so what you read from them may contain "+
+ 				"conflict markers. Call mnemo_sync for the conflicted files with their contents and send each "+

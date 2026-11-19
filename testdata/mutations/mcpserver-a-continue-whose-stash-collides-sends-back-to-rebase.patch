@@ -1,0 +1,15 @@
+Breaks: a continue whose stashed changes collide when they are put back reads as finished, and nothing says to resolve the files or that there is no rebase left to call.
+Must fail: go test ./internal/mcpserver -run '^TestAContinueWhoseUncommittedChangesCollideSaysThereIsNoRebaseLeft$'
+
+diff --git a/internal/mcpserver/sync.go b/internal/mcpserver/sync.go
+--- a/internal/mcpserver/sync.go
++++ b/internal/mcpserver/sync.go
+@@ -124,7 +124,7 @@
+ 			"Tell the user in plain words that their other machines' memory has not arrived yet, and do not sync "+
+ 			"again until they have said how the two sides should merge.", result.Detail)
+ 	}
+-	if len(result.Remaining) > 0 {
++	if false && len(result.Remaining) > 0 {
+ 		// The rebase finished; this machine's uncommitted changes, put back
+ 		// after it, collided.
+ 		return a.say("%s\n\nCall mnemo_sync to get them with their contents and send each one back merged with "+

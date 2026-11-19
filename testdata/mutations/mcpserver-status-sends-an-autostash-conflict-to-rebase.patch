@@ -1,0 +1,15 @@
+Breaks: a store a sync left conflicted with no rebase gets the mid-rebase warning in mnemo_status, which sends the agent to mnemo_rebase, and that only answers that no rebase is in progress.
+Must fail: go test ./internal/mcpserver -run '^TestStatusWarnsOfFilesAnAutostashLeftConflicted$'
+
+diff --git a/internal/mcpserver/read.go b/internal/mcpserver/read.go
+--- a/internal/mcpserver/read.go
++++ b/internal/mcpserver/read.go
+@@ -108,7 +108,7 @@
+ 		// before anything else works, so it names what to call. With no rebase
+ 		// there is nothing to continue, and mnemo_rebase would only say so.
+ 		switch {
+-		case status.Rebasing:
++		case !status.Settled():
+ 			lines = append(lines, "warning: a rebase is in progress — this store is half-merged and what you "+
+ 				"read from it may contain conflict markers. Call mnemo_sync for the conflicted files with their "+
+ 				"contents, send each one back with mnemo_resolve_conflict, then call mnemo_rebase with action "+

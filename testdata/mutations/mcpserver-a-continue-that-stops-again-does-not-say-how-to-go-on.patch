@@ -1,0 +1,15 @@
+Breaks: a continue that stops at the next conflict does not say to call mnemo_sync for the files and resolve them, so the agent is left with a refusal and no way on.
+Must fail: go test ./internal/mcpserver -run '^TestAContinueThatStopsAgainSaysHowToGoOn$'
+
+diff --git a/internal/mcpserver/sync.go b/internal/mcpserver/sync.go
+--- a/internal/mcpserver/sync.go
++++ b/internal/mcpserver/sync.go
+@@ -105,7 +105,7 @@
+ 	if err != nil {
+ 		return a.from(err)
+ 	}
+-	if !result.OK && result.Rebasing && len(result.Remaining) > 0 {
++	if false && !result.OK && result.Rebasing && len(result.Remaining) > 0 {
+ 		// Continuing too early, or a continue that stopped at the next commit
+ 		// that collides: either way the detail names the files, and the way on is
+ 		// the same as after a sync.

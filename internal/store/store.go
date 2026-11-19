@@ -50,15 +50,12 @@ func IsRefusal(err error) bool {
 // contract gives them.
 var MemoryTypes = memory.TypeOrder
 
-var kebab = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
-
 // coAuthored matches the trailer a commit message must not carry into the store.
 var coAuthored = regexp.MustCompile(`(?i)^\s*Co-Authored-By\s*:`)
 
-// IsKebab reports whether a value may be used as a slug or a memory id. Every
-// value that reaches a path is checked with it first: a slug with a slash or a
-// pair of dots would otherwise walk out of the store.
-func IsKebab(s string) bool { return kebab.MatchString(s) }
+// IsKebab reports whether a value may be used as a slug or a memory id. The rule
+// is memory's, because reads check it too.
+func IsKebab(s string) bool { return memory.IsKebab(s) }
 
 // Options configure a Store. The zero value of each field is the sensible one.
 type Options struct {
@@ -130,10 +127,22 @@ func (s *Store) hold(ctx context.Context, fn func() error) error {
 // files on disk carry conflict markers, so anything written on top of them is
 // written onto half a merge.
 //
+// A pull whose rebase went through and whose stashed changes did not go back
+// cleanly leaves no rebase, only files with markers in them. Committing then
+// stages the markers with `add -A`, so that is refused as well.
+//
 // Resolving, rebasing and syncing are exempt: they are the way out.
 func (s *Store) requireSettled() error {
-	if !s.repo.Status().Rebasing {
+	status := s.repo.Status()
+	if status.Settled() {
 		return nil
+	}
+	if !status.Rebasing {
+		return refuse("This store has files left conflicted: a sync brought in the hub's work, and this " +
+			"machine's uncommitted changes collided with it. Nothing was written, because those files carry " +
+			"conflict markers and anything saved now would save half a merge. Call mnemo_sync to get the " +
+			"conflicted files with their contents and send each one back merged with mnemo_resolve_conflict. " +
+			"No rebase is in progress, so there is nothing to continue afterwards.")
 	}
 	return refuse("This store is mid-merge: a sync left a rebase in progress, and the files on disk carry " +
 		"conflict markers. Nothing was written, because a change made now would be folded into the rebase and " +

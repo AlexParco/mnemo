@@ -1,0 +1,15 @@
+Breaks: a store whose sync left files conflicted with no rebase is read as settled, so a card shows the user the conflict markers as fact.
+Must fail: go test ./internal/mcpserver -run '^TestUncommittedChangesThatCollideWithASync$'
+
+diff --git a/internal/mcpserver/read.go b/internal/mcpserver/read.go
+--- a/internal/mcpserver/read.go
++++ b/internal/mcpserver/read.go
+@@ -50,7 +50,7 @@
+ 	switch status := c.repo().Status(); {
+ 	case status.Rebasing:
+ 		return false, midMerge
+-	case status.Conflicted:
++	case false && status.Conflicted:
+ 		return false, unmerged
+ 	}
+ 	return true, ""

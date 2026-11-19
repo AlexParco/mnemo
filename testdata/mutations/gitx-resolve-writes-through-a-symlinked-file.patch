@@ -1,0 +1,15 @@
+Breaks: resolving a conflicted file that is a symbolic link writes wherever the link points, outside the store.
+Must fail: go test ./internal/gitx -run '^TestAConflictedSymlinkIsNeitherReadNorWritten$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -168,7 +168,7 @@
+ 			return fmt.Errorf("%w: %s", ErrOutsideRepo, rel)
+ 		}
+ 	}
+-	if info, err := os.Lstat(target); err == nil && info.Mode()&os.ModeSymlink != 0 {
++	if info, err := os.Lstat(target); false && err == nil && info.Mode()&os.ModeSymlink != 0 {
+ 		return fmt.Errorf("%w: %s is a symbolic link", ErrOutsideRepo, rel)
+ 	}
+ 	return nil

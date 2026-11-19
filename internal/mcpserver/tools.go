@@ -339,8 +339,8 @@ func memoryTools() []Definition {
 				Description: "Bring in memory saved from the user's other machines (git pull --rebase " +
 					"--autostash). Run it BEFORE writing anything, so a save does not land on top of a stale " +
 					"version, and whenever the user asks what is new. If it comes back with conflicts, resolve " +
-					"each one with mnemo_resolve_conflict and then call mnemo_rebase — the store is mid-rebase " +
-					"until you do, and nothing else will work.",
+					"each one with mnemo_resolve_conflict, and after the last one call mnemo_rebase only if its " +
+					"answer says to — the store is half-merged until then, and nothing else will work.",
 				Annotations: idempotent(),
 				InputSchema: object(nil, schema{}),
 			},

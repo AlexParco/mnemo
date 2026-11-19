@@ -1,0 +1,15 @@
+Breaks: a pull whose stashed changes collided answers with git's words, which call it a success and say to run git stash, instead of saying no rebase is in progress.
+Must fail: go test ./internal/gitx -run '^TestAPullWhoseStashedChangesCollideIsNotSettled$'
+
+diff --git a/internal/gitx/sync.go b/internal/gitx/sync.go
+--- a/internal/gitx/sync.go
++++ b/internal/gitx/sync.go
+@@ -97,7 +97,7 @@
+ 	rebasing := r.Status().Rebasing
+ 	detail := pull.Detail()
+ 	switch {
+-	case len(conflicts) > 0 && !rebasing:
++	case false && len(conflicts) > 0 && !rebasing:
+ 		// The rebase went through and putting the stashed changes back did not.
+ 		// Git says it succeeded and suggests `git stash pop`, neither of which
+ 		// helps: the files carry markers, and resolving them is all there is.

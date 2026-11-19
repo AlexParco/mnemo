@@ -1,0 +1,15 @@
+Breaks: a tool's description changes in the code and the spec keeps quoting the old one, so the contract a person reads is not what the agent is told.
+Must fail: go test ./internal/mcpserver -run '^TestTheSpecQuotesEveryToolDescriptionAsTheCodeSaysIt$'
+
+diff --git a/internal/mcpserver/tools.go b/internal/mcpserver/tools.go
+--- a/internal/mcpserver/tools.go
++++ b/internal/mcpserver/tools.go
+@@ -124,7 +124,7 @@ func memoryTools() []Definition {
+ 				Description: "Where things stand. With no arguments: the memory store itself — its path, whether it " +
+ 					"is wired to a hub (git remote), how many commits are waiting to be pushed, and this machine's " +
+ 					"label. With a `slug`, it also reports where that project stands: status, services, how many " +
+-					"memories and pending items it has, and what comes next.",
++					"memories and pending items it has, and what comes next. Use the slug form to re-check a project.",
+ 				Annotations: readOnly(),
+ 				InputSchema: object(nil, schema{
+ 					"slug": text("Project slug. Adds a compact summary of that project; omit it for the store alone."),

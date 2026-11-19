@@ -13,17 +13,52 @@ agent. The git mechanics do not.
 
 1. **No `origin`:** the result says the store has no remote and there is nothing to sync with.
    It is not an error.
-2. **A rebase already in progress:** the result lists the conflicted files with their content
-   and says to finish the rebase first.
-3. **No tracking branch:** the result says the remote is wired but the branch tracks nothing yet,
-   and that the first push sets it up. Guessing a branch could merge two unrelated memories.
+2. **Not settled** (see [Settled](#settled)): the result lists the conflicted files with their
+   content. With a rebase in progress it says to finish the rebase first; with files left
+   conflicted and no rebase, it says to resolve them before syncing again.
+3. **No tracking branch:** nothing is rebased, because guessing a branch could merge two
+   unrelated memories. It runs `git fetch -q origin`, bounded like every call to the hub, to learn
+   whether the first push really sets tracking up:
+   - The fetch fails: `Could not reach the hub:` with git's output.
+   - `origin/<branch, or main>` exists: the hub already has memory this store has never merged —
+     the store saved before it ever took the hub's history on, so a sync has nothing to rebase
+     onto and a push is rejected. The result says so, names the hub, and gives bootstrap's ways to
+     reconcile by hand: move this store aside and clone the hub, or push this one over the hub if
+     it is the copy to keep. Promising the first push here sent agents round sync and push for
+     ever.
+   - Otherwise the hub is empty: the result says the remote is wired but the branch tracks nothing
+     yet, and that the first push sets it up.
 4. Otherwise it runs `git pull --rebase --autostash`.
    - The conflicted files come from `git diff --name-only --diff-filter=U`, each returned with its
-     content, conflict markers included.
+     content, conflict markers included. A file that is a symbolic link, or that has a directory
+     on its way resolving outside the store, is returned marked as a link and its content is not
+     read: git tracks symlinks, so one can arrive from the hub pointing at any file on the
+     machine, and reading it would copy that file into the agent's transcript.
    - Success with no conflicts: the result says it pulled, with git's stdout or
      `Already up to date.`.
+   - Conflicts with no rebase in progress: the rebase went through and the uncommitted changes
+     `--autostash` set aside collided with it when they were put back. Git exits 0 and says to
+     run `git stash pop`; the result says instead that the hub's work came in, that this
+     machine's uncommitted changes collided with it, and that no rebase is in progress: once the
+     files are resolved, the merge is left as uncommitted changes and nothing needs continuing.
+     Git keeps its copy of those changes in the stash; mnemo leaves it there.
    - Anything else: the result carries the conflicts, whether a rebase is in progress, and git's
      stderr, else its stdout, else `The pull did not complete.`.
+
+## Settled
+
+The store is **settled** when no rebase is in progress and `git diff --name-only
+--diff-filter=U` lists nothing. A store that is not settled has files with conflict markers in
+them, so:
+
+- The tools that return memory refuse, because what they read would be half a merge.
+- Every write and `mnemo_commit` refuse, because `git add -A` would commit the markers and,
+  mid-rebase, a commit is folded into the rebase and lost if it is aborted.
+- Each refusal says the way out: with a rebase, `mnemo_sync`, `mnemo_resolve_conflict` for each
+  file, then `mnemo_rebase` `continue`; with no rebase, `mnemo_sync` and `mnemo_resolve_conflict`
+  alone, and that there is nothing to continue.
+
+Syncing, resolving and rebasing are exempt: they are the way out.
 
 ## Resolve one conflicted file
 
@@ -31,6 +66,12 @@ agent. The git mechanics do not.
 
 - The path is relative to the store. After cleaning it must stay inside the store, or it is
   refused.
+- The file must be one a sync left conflicted, and a file of its own: a symbolic link, or a
+  directory on its way that resolves outside the store, is refused as a symbolic link, before the
+  secret scan, because the write would follow it. Only the user can fix it, by hand.
+- A merge refused for a secret it adds tells the user how to finish by hand: with a rebase in
+  progress, edit the file and continue, or abort; with none, edit the file, stage it with
+  `git add`, and commit.
 - Content with any line starting with `<<<<<<<`, `=======` or `>>>>>>>` is refused, because a
   half-merged memory committed as resolved is worse than a conflict. The message says to merge
   both sides and send the finished file.
@@ -43,8 +84,16 @@ agent. The git mechanics do not.
 
 - With no rebase in progress, the result says so and nothing runs.
 - `continue` while files are still conflicted is refused, and the result names them.
-- Otherwise it runs `git rebase --continue` or `git rebase --abort`. The result carries git's
-  output, or `Rebase aborted; the store is as it was.` or `Rebase continued.`.
+- Otherwise it runs `git rebase --continue` or `git rebase --abort`.
+  - Still rebasing with files conflicted: the continue stopped at the next commit that collides.
+    The result names those files and says to resolve them and continue again. Git's own text is
+    not passed on: it says to run `git rebase --skip`, which drops a saved commit, and it does
+    not name the files.
+  - No rebase left and files conflicted: the rebase finished and the uncommitted changes the pull
+    set aside collided when they were put back. The result names the files and says there is no
+    rebase left to continue.
+  - Otherwise the result carries git's output, or `Rebase aborted; the store is as it was.` or
+    `Rebase continued.`.
 
 ## Push
 
@@ -59,15 +108,19 @@ error.
 4. **No commits:** refused as `nothing-to-push`, saying the store has no commits yet.
 5. **Nothing new:** when `git rev-list --count <base>..HEAD` is 0, refused as `nothing-to-push`,
    saying everything is already on the hub.
-6. **The secret scan** runs on what would be published. There is no path to the network that
-   skips it.
+6. **The secret scan** runs on every commit that would be published, as
+   [Reading the history](#reading-the-history) says. There is no path to the network that skips
+   it.
    - With findings and no acknowledgement, the push is refused as `secrets`.
    - With findings and an acknowledgement that does not match, it is refused as
      `bad-acknowledgement`.
    - Either refusal carries the findings and the acknowledgement token.
-7. **The push:** `git push -q` when there is an upstream, else
-   `git push -q -u origin <branch, or main>`.
-   - Failure: the result says `git push failed:` with git's output.
+7. **The push:** one command, chosen before it runs: `git push -q` when there is an upstream,
+   else `git push -q -u origin <branch, or main>`.
+   - Failure: the result says `git push failed:` with git's output. A first push (no upstream)
+     that the hub rejects (`[rejected]`, a non-fast-forward or `fetch first`) is the store that
+     never merged the hub's memory: the result gives the explanation of Pull step 3, with git's
+     output after it.
    - Success: `Pushed <n> commit(s) to the hub.`.
 
 ### Acknowledgement token
@@ -77,6 +130,10 @@ The first 12 hex characters of the SHA-256 of the HEAD commit id, a newline, and
 change. It is never stored.
 
 ## Secret scan
+
+**Every commit is scanned, not the two ends.** A push sends the history, so a secret one commit
+added and a later one deleted reaches the hub all the same, and a diff of the hub against HEAD
+never shows it. Deleting the file and committing again does not make such a push go through.
 
 **Only added lines are scanned.** With the hub's branch as the base, those are exactly what the
 push would publish. Removed lines and context lines are already on the hub, and flagging them
@@ -97,35 +154,50 @@ hand, and anything written before the rules existed.
 | GitHub fine-grained token | `(?i)\bgithub_pat_[A-Za-z0-9_]{20,}\b` |
 | Slack token | `(?i)\bxox[baprs]-[A-Za-z0-9-]{8,}` |
 | URL with embedded credentials | `(?i)\b[a-z][a-z0-9+.-]*://[^/:@\s]+:[^/@\s]+@` |
-| credential assignment | `(?i)\b(?:password\|passwd\|secret\|token\|api[-_]?key)["'\s]*[:=]["'\s]*([A-Za-z0-9+/_.-]{12,})` |
+| credential assignment | `(?i)(?:\b\|_)(?:password\|passwd\|secret\|token\|api[-_]?key)(?:_[a-z0-9]+)*["'\s]*[:=]["'\s]*([A-Za-z0-9+/_.-]{12,})` |
 
 - The credential assignment rule needs an unbroken token of at least 12 characters. A looser rule
   fires on ordinary notes such as `token: rotate every 15 minutes`, and a false positive blocks
   syncing memory.
+- Its keyword may follow `_` and be followed by `_word`s, because `_` is a word character and
+  credentials are mostly written as variables: `DB_PASSWORD=…`, `OPENAI_API_KEY=…`,
+  `GITHUB_TOKEN=…`, `SECRET_KEY=…`. A `\b` alone misses every one of them.
 - All patterns are valid for Go's RE2 engine as written. The `\|` in the table is a `|` in the
   pattern.
 
-### Reading the diff
+### Reading the history
 
-The diff is `git diff --no-color --no-ext-diff <base> HEAD`. Its lines are read in order:
+The history is `git log -p --cc --root --format= --no-color --no-ext-diff --text <base>..HEAD`:
+each commit's own change, one after another. `--cc` gives a merge commit the combined diff of
+what it changed itself, which a plain `log -p` leaves out; `--root` shows the first commit
+against nothing whatever `log.showRoot` says; `--text` reads a file marked `-diff` as text. A tree
+as the base of the range, the first push's empty tree, excludes nothing. Its lines are read in
+order:
 
-1. `+++ b/<path>` sets the current file.
-2. `@@ -a[,b] +c[,d] @@` sets the current line number to `c`.
-3. Other lines starting with `---` or `+++` are skipped.
-4. A line starting with `+` is scanned without its `+`. Each rule reports its first match on the
-   line. Then the line number advances.
-5. A line starting with neither `-` nor `+` is context, and the line number advances.
-6. A line starting with `-` changes nothing.
+1. A line starting with `diff ` opens a file, and what follows it is header.
+2. In the header, `+++ b/<path>` sets the current file, and every other line is skipped.
+3. `@@ -a[,b] +c[,d] @@` sets the current line number to `c` and ends the header. A combined
+   diff's `@@@ -a,b -c,d +e,f @@@` does the same with `e`, and its lines open with one column of
+   marks per parent — one fewer than the `@`s — instead of one.
+4. After the header, `---` and `+++` are content, not headers: an added line whose text starts
+   with `++` reads as `+++…`.
+5. A line starting with `\` (`\ No newline at end of file`) is not a line of the file.
+6. A line with `-` among its marks is not in the result, and changes nothing.
+7. A line with `+` among its marks is scanned without its marks, and the line number advances.
+8. Any other line is context, and the line number advances.
 
 ### Findings
 
-Each finding has the rule name, the file, the line number in the file as it would be pushed, and
-an excerpt.
+Each finding has the rule name, the file, the line number in the file as the commit that added it
+left it, and an excerpt. A rule that matches a line gives one finding for that line, however many
+times it matches.
 
-- **The excerpt never contains the secret.** The match is replaced, once, by
+- **The excerpt never contains the secret.** Every match of every rule on the line is replaced,
+  so a second key on the line, or the same key twice, does not show in clear beside the one
+  being reported. Matches that overlap are replaced as one. Each is replaced by
   `[redacted <n> chars: <shown>]`. `<shown>` is the first three and last two characters with `…`
   between them when the match is longer than eight characters, else `…`. The excerpt is then
-  trimmed and cut to 200 code points.
+  trimmed and cut to 200 code points, and every finding on the line carries the same one.
 - A finding travels through an agent transcript, so echoing the secret would be its own leak.
 
 ## Autopush

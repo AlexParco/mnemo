@@ -116,8 +116,7 @@ Description:
 > Where things stand. With no arguments: the memory store itself — its path, whether it is wired
 > to a hub (git remote), how many commits are waiting to be pushed, and this machine's label. With
 > a `slug`, it also reports where that project stands: status, services, how many memories and
-> pending items it has, and what comes next. Use the slug form to re-check a project mid-session —
-> it is a fraction of the size of loading it again.
+> pending items it has, and what comes next.
 
 `slug`: "Project slug. Adds a compact summary of that project; omit it for the store alone."
 
@@ -133,14 +132,30 @@ remote: <url>|none — this store is local only
 branch: <branch>|?
 uncommitted changes: yes|no
 unpushed commits: <n>|unknown (no upstream)
-[warning: a rebase is in progress; the store is mid-merge and needs resolving]
+[warning: a rebase is in progress — …]             a rebase is in progress
+[warning: files are left conflicted — …]           files conflicted, no rebase
 projects: <n> · memories: <n>
 autopush: on — the user has opted into pushing without being asked each time
        or off — confirm with the user before calling mnemo_push
 [blank line, then the no-store text]
 ```
 
-The git lines and the counts appear only when the store exists.
+The git lines and the counts appear only when the store exists. The warning is the line that
+tells a fresh session it has to finish something before anything else works, so it names what to
+call, and it reads in full:
+
+- **A rebase in progress:** `warning: a rebase is in progress — this store is half-merged and what
+  you read from it may contain conflict markers. Call mnemo_sync for the conflicted files with their
+  contents, send each one back with mnemo_resolve_conflict, then call mnemo_rebase with action
+  "continue". Nothing can be written until that finishes.`
+- **Files conflicted with no rebase** (the store is not [settled](sync.md#settled): the pull went
+  through and the uncommitted changes it set aside collided when they were put back): `warning:
+  files are left conflicted — a sync brought in the hub's work and this machine's uncommitted
+  changes collided with it, so what you read from them may contain conflict markers. Call
+  mnemo_sync for the conflicted files with their contents and send each one back with
+  mnemo_resolve_conflict. No rebase is in progress, so there is nothing to continue. Nothing can be
+  written until that is done.` It does not name `mnemo_rebase`, which would only answer that no
+  rebase is in progress.
 
 **With a slug** of an existing project, the same block continues:
 
@@ -275,8 +290,12 @@ result that was cut never looks like a complete one.
 
 ### `mnemo_read_memory`
 
-Description: "Read a single memory in full, by id (the file name without .md),
-including its frontmatter tags." `id`: "Memory id, e.g. 'checkout-customer-immutable'."
+Description:
+
+> Read a single memory in full, by id (the file name without .md), including its frontmatter tags.
+> Call it before overwriting or superseding one, so you merge instead of dropping what it holds.
+
+`id`: "Memory id, e.g. 'checkout-customer-immutable'."
 
 Output:
 
@@ -361,26 +380,20 @@ Output:
 **A secret is refused before it is written.** The body is scanned with the rules in
 [sync.md](sync.md#secret-scan), and a match is a refusal, not a warning: `That looks like a secret
 (<rule>). Nothing was written. Keep the value where secrets belong and save a note that says where
-it lives, not what it is.`, followed by the finding with the match redacted. The same applies to
-`mnemo_write_pending`.
+it lives, not what it is.`, followed by the finding with every match on its line redacted. The
+same applies to `mnemo_write_pending`.
 
 ### `mnemo_write_pending`
 
 Description:
 
-> Replace `pending.md` for a project — the living state that a later session resumes from. This
-> REPLACES the whole file, so load the project first and send the merged result. Sections are
-> free-form, and the resume card lists the unchecked items of every one of them: `## In progress` and
-> `## Next` first, then anything else you add (`## Blocked`, `## Debt`, `## Branches`, `## Risks`),
-> labelled with its section. Ticking an item off takes it off the card. Finish an item by writing
-> `- [x]`, never by deleting it: that record is the only thing that says it happened, and it is what
-> stops the next session proposing it again. You may also move a ticked item under `## Done`, but the
-> tick is what counts — an item moved there unticked stays on the card. Do not prune `## Done`: a
-> load returns the recent ones and a count of the rest. Add only the sections this project needs.
-> Stamp an item `[@<machine>]` ONLY when it is
-> physically bound to one machine (uncommitted changes, a local branch, a service running there).
-> Test: could any machine with the repo do it? Then it is portable — do not stamp it. When unsure,
-> do not stamp.
+> Replace `pending.md` for a project — the living state a later session resumes from. This
+> REPLACES the whole file. Start from `pending_file` in what mnemo_load_project returned, which is
+> the file itself; do NOT rebuild it from the parsed `pending` sections, which drop prose and cut
+> each item at 100 characters. Sections are free-form; the resume card lists the unchecked items
+> of all of them. Finish an item by writing `- [x]`, never by deleting it — that record is what
+> stops the next session proposing it again. Do not prune `## Done`. Stamp `[@<machine>]` only on
+> work physically bound to one machine; when unsure, do not stamp.
 
 `content`: "The complete new pending.md, in markdown."
 
@@ -416,13 +429,26 @@ Description:
 
 > Bring in memory saved from the user's other machines (git pull --rebase --autostash). Run it
 > BEFORE writing anything, so a save does not land on top of a stale version, and whenever the user
-> asks what is new. If it comes back with conflicts, resolve each one with mnemo_resolve_conflict
-> and then call mnemo_rebase — the store is mid-rebase until you do, and nothing else will work.
+> asks what is new. If it comes back with conflicts, resolve each one with mnemo_resolve_conflict,
+> and after the last one call mnemo_rebase only if its answer says to — the store is half-merged
+> until then, and nothing else will work.
 
-Output: the detail; or, with conflicts, three blocks:
+Output, with no conflicts: the detail from [sync.md](sync.md#pull). When there is a hub, nothing was
+pulled and no rebase is in progress — the hub could not be reached, git refused, or the branch
+tracks nothing yet — it is a refusal: `Nothing was pulled, so this machine has not taken in what the
+others saved. <detail>`. Reported as success, the agent would tell the user their machines are in
+step when they are not.
 
-1. The detail, a blank line, and `<n> conflicted file(s): <files>`.
-2. JSON of file and content per conflict.
+With conflicts, three blocks:
+
+1. The detail, a blank line, and `<n> conflicted file(s): <files>`. When any of them is a symbolic
+   link (see [sync.md](sync.md#pull)), a blank line and `A symbolic link, not read and not
+   resolvable here: <files>. Tell the user: only they can fix it, by hand.`, followed, when a rebase
+   is in progress, by ` mnemo_rebase with action "abort" puts the store back as it was before the
+   sync.` Its content was not read and it cannot be written through, so there is nothing for the
+   agent to merge.
+2. JSON of `file` and `content` per conflict. A symbolic link also carries `"symlink": true`, and
+   its `content` is empty because it was not read; other files have no `symlink` field.
 3. The conflict rule.
 
 ### `mnemo_resolve_conflict`
@@ -436,20 +462,58 @@ Description:
 Inputs: `file` "Store-relative path, as reported by mnemo_sync."; `content` "The complete merged
 file."
 
-Output: `Resolved '<file>'. Nothing left conflicted — call mnemo_rebase with action "continue".`,
-or `Resolved '<file>'. Still conflicted: <files>.`
+Output, one block:
+
+- Nothing left conflicted and a rebase in progress: `Resolved '<file>'. Nothing left conflicted —
+  call mnemo_rebase with action "continue".`
+- Nothing left conflicted and no rebase in progress — what collided was this machine's
+  uncommitted changes, put back after a pull: `Resolved '<file>'. Nothing left conflicted, and no
+  rebase is in progress, so there is nothing to continue: the merged files are uncommitted changes,
+  which mnemo_commit records.`
+- Otherwise: `Resolved '<file>'. Still conflicted: <files>.`
+
+Refusals, each saying that nothing was written: a file that is a symbolic link, or sits in a
+directory that leads outside the store, is refused first, with `'<file>' is a symbolic link, or sits
+in a directory that leads outside the store, so it was not read and cannot be resolved here: the
+write would land wherever the link points. Nothing was written. Tell the user: only they can fix it,
+by hand.` — before the secret scan, so the scan never compares the merge with the file a link
+points at. Then a secret the merge adds (not one already in the conflicted file, which is the only
+file the scan compares with), a path outside the store, a file no sync left conflicted, and content
+that still carries conflict markers, as in [sync.md](sync.md#resolve-one-conflicted-file).
 
 ### `mnemo_rebase`
 
 Description:
 
-> Finish the rebase a sync started. Use "continue" once every conflicted file is resolved. Use
-> "abort" to put the store back exactly as it was before the sync and tell the user — the safe way
-> out when a merge is going wrong.
+> Finish the rebase a sync started. Use "continue" once every conflicted file has been sent back
+> with mnemo_resolve_conflict; if it stops at another conflict the store is still mid-rebase and the
+> answer says which files are conflicted now. Use "abort" when the two sides contradict each other
+> and the user has not said which one holds, or when the merge is going wrong. Abort is not free:
+> what the hub sent is NOT merged, so the next mnemo_sync raises the same conflict, and anything
+> committed since the sync started is destroyed with it. Say what abort would discard before you
+> call it.
 
-Output: the detail from [sync.md](sync.md#continue-or-abort-the-rebase). A `continue` that could not
-finish is a refusal: the store is still mid-rebase, which is the one state where an agent wandering
-off leaves the memory half-merged, so it must not read as success.
+Output: the detail from [sync.md](sync.md#continue-or-abort-the-rebase), and:
+
+- **A `continue` still mid-rebase with files conflicted** — refused because files are unresolved
+  (`Still unresolved: <files>. Resolve them before continuing.`), or stopped at the next commit that
+  collides (`Continued, and stopped at the next commit that collides: <files>. Resolve them, then
+  continue again.`) — is a refusal: the detail, then ` Call mnemo_sync to get them with their
+  contents, send each one back merged with mnemo_resolve_conflict, then call mnemo_rebase with
+  action "continue" again.` The store is still mid-rebase, which is the one state where an agent
+  wandering off leaves the memory half-merged, so it must not read as success.
+- **Any other step that did not succeed**, `No rebase is in progress.` among them, is a refusal
+  with the detail.
+- **An `abort`:** the detail, a blank line, and `What the hub sent is not merged: the next
+  mnemo_sync will raise the same conflict. Tell the user in plain words that their other machines'
+  memory has not arrived yet, and do not sync again until they have said how the two sides should
+  merge.`
+- **A `continue` whose rebase finished and whose stashed changes collided when they were put
+  back:** the detail (`The rebase finished, but this machine's uncommitted changes collided with it
+  when they were put back: <files>. Resolve them; there is no rebase left to continue.`), a blank
+  line, and `Call mnemo_sync to get them with their contents and send each one back merged with
+  mnemo_resolve_conflict. Do not call mnemo_rebase again: there is no rebase left.`
+- **Otherwise** the detail.
 
 ### `mnemo_push`
 
