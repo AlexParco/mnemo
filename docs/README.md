@@ -57,7 +57,9 @@ explained where it appears.
 12. **A mailbox left by an earlier install is moved aside**, and the mailbox starts empty.
 13. **Hidden commands:** `serve`, `watch`, `tunnel` and `hook suggest-save` exist but are not listed
     in help.
-14. **Each tool's MCP entry sets `MNEMO_TOOL`.** Only `MNEMO_AGENT` comes from `mnemo run`.
+14. **Each tool's MCP entry sets `MNEMO_TOOL`, and `mnemo run` sets both `MNEMO_AGENT` and
+    `MNEMO_TOOL`**, replacing any already in the environment, so a tool opened from inside a chat
+    does not inherit the chat's name or label.
 15. **Tool configs:** Codex's file is edited as text between marker comments, and opencode's with a
     JSON setter that keeps formatting.
 16. **The plugin lives in `plugin/`.** It has no build hook, and the save reminder is in the
@@ -132,3 +134,15 @@ explained where it appears.
     Codex and opencode would get nothing from them. The rules reach every tool through the
     instructions, the tool descriptions, the answers that deliver post and `mnemo_guide`. Details
     in [specs/mcp.md](specs/mcp.md#no-prompts).
+38. **The backup beside a tool's config is the file as the person last left it.** It is refreshed
+    before each change, except when the file is still exactly mnemo's last output, told by a
+    modification time mnemo copies onto the backup. mnemo's own output never replaces the person's
+    copy. Details in [specs/integrations.md](specs/integrations.md).
+39. **A secret is found in the commit that added it, and mnemo does not rewrite history.** The push
+    scan reads every commit it would send, so a secret deleted in a later commit still stops the
+    push, at the file and line where it was added. Taking it out of what would be pushed means
+    rewriting local history, which no mnemo tool does. Details in
+    [specs/sync.md](specs/sync.md).
+40. **After an autostash collides, git's stash entry is left in place.** The store is not settled
+    until the files are resolved and committed, and nothing in the stash is lost. Details in
+    [specs/sync.md](specs/sync.md).

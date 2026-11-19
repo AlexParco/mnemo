@@ -31,6 +31,10 @@ these tests require of them, and this document is the list of those behaviours.
   after that package was dropped, and nothing noticed, because no other test reads prose. A path cut
   short by a placeholder is checked up to the placeholder. `docs/ideas.md` is left out: it quotes
   other projects' layouts on purpose.
+- **The spec quotes what the code says.** `docs/specs/mcp.md` quotes every tool's description, and
+  a test in `internal/mcpserver` fails when one differs from the code's, ignoring line breaks. The
+  spec once kept telling agents to rebuild a pending list from the parse, long after the code had
+  stopped saying so because that rebuild dropped the user's prose.
 - **Skipping is not passing.** A test that needs `git` fails in CI when it is missing, instead of
   skipping.
 
@@ -123,7 +127,24 @@ Each list below is behaviour, not a test-per-function list.
 - Lock, across processes: a second process is kept out while this one holds it, and gets in once it
   is released. Running out of time against that process is reported as a lock timeout naming the
   file, never as a context error the caller did not set.
+- Lock: below a symbolic link, a store's lock is the same file before the store exists and after.
 - Concurrency: many processes writing to one store at once all land, and the tree is left clean.
+- Editing one field rewrites the last line of a key written twice, the one the parser reads, so a
+  rename retags a memory whose `projects` a merge repeated.
+- A pending item too long for the budget keeps its machine stamp: the stamp is found on the whole
+  line and only the rest is cut. A text that fits is kept as written.
+- Reads refuse a slug that is not kebab-case: `../x` and `./x` read no project, exist as none, render
+  no card and load nothing, although both reach real files.
+- A directory without an `INDEX.md` is not a project for the orphan count: a memory tagged only with
+  one is an orphan.
+- The card's header is the project as read: an empty status shows `?`, as everywhere else.
+- Creating a project keeps a pending list that is already there.
+- A line break in a name, an author or a services or tags item, and a comma or a bracket inside a
+  list item, are refused before the lock is taken, proved by holding the lock throughout.
+- Bootstrap: a hub unreachable at the first bootstrap is adopted at a later one while the store has
+  no commits, its untouched templates making way for the hub's, and the branch then tracks the hub.
+- Destructive operations: a rename or a forget that fails halfway puts the store back: the same
+  files, a clean tree and no new commit.
 
 ### Config
 
@@ -166,7 +187,9 @@ Each list below is behaviour, not a test-per-function list.
 - Retiring a store: the plan counts what is there; a confirmation from a plan that no longer matches
   is refused; unpushed commits and a dirty worktree refuse unless forced; the default moves the
   store aside and the copy holds every file; a name already taken gets a counter; purging leaves
-  nothing; the lock file goes and the mailbox stays; the hub is never contacted, proved by a bare
+  nothing; the state directory is untouched, the store's lock file included; a store with a hub it
+  never pushed to (an unknown unpushed count) refuses unless forced, saying mnemo could not tell what
+  reached the hub; the hub is never contacted, proved by a bare
   repository that is byte-identical afterwards; the config still points at the same remote, and the
   next save builds a fresh store.
 
@@ -361,17 +384,34 @@ Every one of these is a way to damage a file mnemo did not write.
   comment quoting a marker, and marker lines inside a multi-line string, are both left alone —
   matching them as substrings used to cut out everything between them and the real end marker, which
   is most of somebody's configuration.
-- A begin marker with no end marker is reported as mnemo's own block having lost its end line, not
-  as an entry mnemo did not write. Two begin markers are refused rather than guessed at.
+- One scan finds mnemo's block for adding, removing and `mnemo run`. A begin line with no end line,
+  and a second begin line, are refused by add and remove alike. A begin line left behind used to
+  reach the end line of a block added after it, and a remove took every table in between.
+- A `[mcp_servers.mnemo]` after a top-level inline `mcp_servers = { … }` is refused. TOML forbids it
+  and Codex would not start, though the parser used to check the edit accepts it. Dotted keys are
+  not refused.
 - The mode of the file is kept and a symlink is followed rather than replaced: a config fed from a
   dotfiles repository keeps being fed from it, and a `0600` file carrying provider keys does not
   become world-readable.
-- The copy kept beside a config is refreshed before each change, not kept from the first run: the
-  only thing it protects against is the edit mnemo is about to make.
+- The copy kept beside a config is the file as the person last left it. It is refreshed before a
+  change when the file was touched since mnemo last wrote it, and kept when the file is still
+  exactly mnemo's own output. A snapshot from the first run loses every later edit, and refreshing
+  onto mnemo's own output once replaced the only good copy with a damaged one.
 - An `mcpServers.mnemo` in a committed `.mcp.json` that mnemo did not write is refused and never
   deleted — it is usually a teammate's. An `mcp.mnemo` carrying its own flags is somebody's own.
 - After installing the plugin, its version is checked against the binary's: a marketplace is a name,
   and a name can serve a different implementation.
+- Claude Code's plugin list is read as `claude plugin list --json`, in the shape Claude Code really
+  prints. A disabled plugin is neither registered nor added. On a release build, a version that
+  cannot be read is a refusal, not an "added". The plugin tests put a stand-in `claude` on the PATH,
+  so they run, and their controls fail, on a machine without Claude Code.
+- An `.mcp.json` entry with anything in `env` besides `MNEMO_TOOL` is somebody else's, and is neither
+  taken over nor deleted.
+- JSON edits leave a value that is already right untouched, so a pretty-printed up-to-date entry is
+  "already up to date". A new entry goes in indented like its object, with its keys in a fixed
+  order. Adding again does not re-enable an opencode entry the person disabled.
+- Writing keeps the file's mode whatever the umask, and follows a symlink whose target does not
+  exist yet.
 - Adding twice says nothing changed. A binary that moved rewrites the one entry and does not
   duplicate it. Removing leaves the person's own settings and says nothing to remove the second
   time.
@@ -379,9 +419,6 @@ Every one of these is a way to damage a file mnemo did not write.
   opencode, adding and removing alike.
 - An opencode file that is not plain JSON is left alone, and the refusal shows the entry to paste.
   A missing file is created with its schema.
-- The copy kept before the first change is of the file as the person wrote it, and a later run does
-  not replace it with mnemo's own output: the run that needs it is usually the one after the one
-  that made it.
 - Every file is replaced by a rename, proved with a hard link.
 - The `.mcp.json` route says what it does not give: no mailbox monitor, no `/mnemo:*` commands.
 - A plugin install that fails hands back what the tool said and the two commands to run by hand.
@@ -406,6 +443,8 @@ Every one of these is a way to damage a file mnemo did not write.
 - A key that is not a setting is refused and the answer lists the ones that are.
 - `config unset` really removes the key, so the default applies again and the origin says so.
 - `set` says the change does not reach a chat that is already open.
+- `mcp add` and `mcp remove` with `--path` and no tool named are a usage error.
+- A refusal names the tools nothing was written for, and only those.
 
 ### Mailbox
 
@@ -414,6 +453,17 @@ Every one of these is a way to damage a file mnemo did not write.
 - A name with a newline in it is refused by claiming, sending and reading alike, and a record
   written straight into the log with such a `from` is skipped on read. Both reach the line a watcher
   turns into a notification, which is one line by definition.
+- A record written straight into the log is read back only as a send could have written it: an `id`
+  or `reply_to` not of the id's shape, a `ts` not in the mailbox's layout, a `to` that is neither an
+  address nor one of the groups, a `project` that is not kebab-case, or a `tool` with a control
+  character in it is skipped. Every one of those is printed outside the fence, and a newline in one
+  puts an answer line with another id into the header.
+- The liveness check the mailbox uses when nothing is injected sees its own process as alive and a
+  child that has exited as gone. On Windows that check opens the process and reads its exit code,
+  because `Signal(0)` is refused there and made every holder look dead. The Windows build is vetted
+  (`GOOS=windows go vet`) and not run: CI has no Windows runner.
+- A prune that drops nothing still counts as the day's prune, so the log is scanned for one at most
+  once a day.
 - One address, one live instance. A second chat is refused, and the refusal names **the tool that
   has the name**, not the one being turned away, with when it opened. The same instance claiming
   again is a renewal and keeps when it started. Describing a held name, which is what `mnemo run`
@@ -431,8 +481,10 @@ Every one of these is a way to damage a file mnemo did not write.
 - A cursor belongs to the address: a chat that restarts under the same name reads only what arrived
   since, not its whole history.
 - A bare name resolves when exactly one address has it, and the refusal for two lists both.
-- Sending to yourself, to a group that does not exist, or with a project that does not exist is
-  refused. An address nobody has used is a warning, not a refusal.
+- Sending to yourself, to a group that does not exist, to an address whose name or machine label is
+  not lower-case letters, digits and dashes (`bob@Laptop1`, `bob@lap.top`), or with a project that
+  does not exist is refused. A reader skips a record whose `to` is not an address, so such a send was
+  stored, promised to wait, and never read. An address nobody has used is a warning, not a refusal.
 - A reply goes to whoever sent the message, carries the id and inherits the project. Several replies
   are allowed. A message that was not addressed to the caller is refused, and one that is gone says
   how long messages are kept.
@@ -528,8 +580,19 @@ Every one of these is a way to damage a file mnemo did not write.
 - Every secret rule has a sample, every sample is caught, and a finding locates the line without
   ever repeating what it found.
 - A corpus of lines that must not be flagged, ordinary engineering prose included.
-- Removed and context lines are not scanned. Line numbers point at the file as it would be pushed.
-  A diff touching several files attributes each finding to its own.
+- Removed and context lines are not scanned. Line numbers point at the file in the commit that
+  added the line. A diff touching several files attributes each finding to its own.
+- The push scan reads every commit it would send (`git log -p --cc --root`), not the hub-to-HEAD
+  diff: a secret refused and then deleted in a later commit still stops the push, and a line a merge
+  commit added itself is scanned.
+- `---` and `+++` are headers only before a file's first hunk: inside a hunk, an added line starting
+  with `++` is scanned and line numbers do not shift. Combined diffs are read with one mark column
+  per parent.
+- An excerpt redacts every match of every rule on its line, so a second secret, or the same one
+  twice, never shows in clear.
+- The credential-assignment rule catches `DB_PASSWORD=`, `OPENAI_API_KEY=`, `GITHUB_TOKEN=` and
+  `STRIPE_SECRET=`, and prose with the same names stays clean.
+- git commands ignore an inherited `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`.
 - The scan starts from what the hub already has, so a leak that is already published does not block
   new pushes, and it starts from the empty tree when nothing has been pushed yet.
 - The acknowledgement is bound to the commit and to the findings, and stops working when either
@@ -544,7 +607,7 @@ These run against a real hub: a bare repository and two clones of it, which is w
 user's machines are.
 
 - A pull with no remote does nothing and does not fail. With a remote but nothing tracking the
-  branch, it says the first push will set that up.
+  branch and nothing on the hub, it says the first push will set that up.
 - A pull brings the other machine's work in, and says there is nothing new the second time.
 - Two machines editing the same pending list: the pull reports the conflict with both sides and
   their markers, instead of guessing a winner, and says the store is mid-rebase.
@@ -557,6 +620,21 @@ user's machines are.
 - A secret stops the push, names the file, offers the value that would let it through, and leaves
   the hub untouched. A wrong value is refused. The one that was issued lets it through. The scan
   runs on a first push too, where there is no upstream to compare against.
+- A store with unmerged files and no rebase (an autostash that collided) is not settled: reads and
+  writes refuse, resolving needs no `mnemo_rebase`, and the commit carries no markers.
+- A continue that stops at the next conflict names the files and never passes on git's `--skip`; a
+  continue whose stash collides says the rebase is over.
+- A conflicted symlink is neither read into the sync answer nor written through by resolve.
+  Resolving one is refused as a symbolic link before the secret scan, whether or not its target
+  holds the line the merge adds.
+- What the merge scan compares against is the conflicted file gitx read, never the path as given: a
+  path outside the store gets the same answer whatever the file it names holds.
+- With files left conflicted and no rebase, `mnemo_status` carries a warning that names `mnemo_sync`
+  and `mnemo_resolve_conflict`, and not `mnemo_rebase`. A merge refused there for a secret it adds
+  says how to finish by hand and `mnemo_commit`, and not `mnemo_rebase`.
+- A store that tracks nothing while the hub has history is told it never merged that history and
+  how to reconcile, on sync and on a rejected first push. With an empty hub it is still told the
+  first push sets tracking up.
 
 ### Mailbox
 
@@ -694,6 +772,9 @@ user's machines are.
   not on the PATH, and a name a live chat holds — which says which tool holds it and since when,
   because somebody has to know which window to close. Then it really opens a tool: a fake one on
   the PATH that prints where it ran, what the environment says, and what came after `--`.
+- A tool `run` opens from inside a chat gets its own `MNEMO_AGENT` and `MNEMO_TOOL`, once each,
+  proved with `env` as the tool, because a shell removes the duplicates. A project's own
+  `.codex/config.toml` counts with a plain `[mcp_servers.mnemo]`, marked or not.
 - The plugin: the manifest is valid, the monitor, hook and MCP server point at hidden commands that
   exist, and all six skills are present with bilingual trigger descriptions.
 - `watch` announces each message once, leaves it unread, keeps going through errors without repeating
@@ -871,6 +952,16 @@ user's machines are.
 - The config file holds a client's credential, so it is written `0600` in a `0700` directory, with
   the credential in it.
 - `update` verifies checksums and changes nothing on a mismatch, against a local fake release server.
+- A plain `update` never installs the latest release over a newer version: a pre-release ahead of
+  the latest, or `0.10.0` against `0.9.0`, is refused, with `--version` named and nothing
+  downloaded. An older version, and a pre-release whose release is out, update. Versions are
+  compared as numbers, not as text.
+- On Windows, driven by `Options.OS` on any machine: a `mnemo.exe.old` that cannot be deleted,
+  standing in for one still running, is left alone and the replaced binary goes aside as
+  `mnemo.exe.old-<random>`. A failed move of the new binary into place puts the old one back and
+  leaves no temporary file. The cleanup deletes `mnemo.exe.old` and every `mnemo.exe.old-*`, and
+  nothing else. That every command runs the cleanup at startup on Windows has no test, because
+  nothing here runs Windows.
 - `install.sh`, by `scripts/test-install.sh`, under `sh` and under `dash` when it is there: against
   a fake release on disk (`MNEMO_BASE_URL=file://…`), a good archive installs and runs, the latest
   release is what installs by default, an archive that does not match its checksum and one the
@@ -942,6 +1033,7 @@ The minimum set. Each control names the behaviour it breaks.
 
 - Let a package import one the table forbids, let the check allow every import, and let it skip a
   package it does not know: the dependency tests fail.
+- Change a tool's description in the code only: the spec-quotes test fails.
 - Name a package that does not exist in a spec: the documented-paths test fails. Take a path inside
   a URL for one of this repository's: the path-matching test fails.
 - Never take the file lock: the two tests that run a second process fail.
@@ -957,10 +1049,56 @@ The minimum set. Each control names the behaviour it breaks.
 - Always scan from the empty tree: an old leak blocks new pushes, and its test fails.
 - Ignore the version Go records for `go install …@vX.Y.Z`, and take it for a working copy checked
   out at a tag as well: the version test fails either way.
+- Let the credential rule want a word boundary before its keyword; redact only each rule's first
+  match, or only one rule's matches; skip `+++` and `---` inside hunks; drop `--cc`, read combined
+  diffs as one column, or scan only the hub-to-HEAD diff: each fails its secret-scan test.
+- Run git with the inherited environment: the environment test fails.
+- Never mark a store conflicted; pass git's own advice on for an autostash that collided, on pull or
+  on continue, or when a continue stops; read a conflicted symlink, write through one, or leave it
+  unnamed in the sync answer; read, write or commit a store an autostash left conflicted, or tell
+  the agent to rebase after resolving it; leave out how to go on when a continue stops or its stash
+  collides: each fails its sync test.
+- Promise the first push to a store whose hub has history, answer a rejected first push with git's
+  words alone, or take an empty hub for unadopted memory: the unadopted-hub tests fail.
+- Leave the status warning out when no rebase is in progress, or give it the rebase's words; scan a
+  conflicted symlink before refusing it; compare a merge with the path as given; send a secret in an
+  autostash merge to `mnemo_rebase`: each fails its test.
+- Accept a send to an address whose machine part is not a machine label; read back a hand-written
+  record whatever its id, ts, project, reply_to or tool say; record a prune only when it dropped
+  something; let the liveness check say no for a running process, as `Signal(0)` does for every
+  process on Windows: each fails its mailbox test.
+- Try adoption only when origin is first added, or keep mnemo's own templates in the way of the
+  checkout: the late-adoption test fails either way.
+- Read an unknown unpushed count as nothing at risk, or delete the lock file after retiring: the
+  retire tests fail.
+- Write pending.md over one that exists; write header values unchecked, or let a list item carry a
+  comma or a bracket; leave a failed rename or forget half done: each fails its store test.
+- Rewrite the first line of a repeated key, take any slug in a read, cut a pending item before
+  finding its stamp, count every directory as a project for orphans, read the card's status from
+  the frontmatter, or key a missing directory by its path as written: each fails its test.
+- Count a disabled Claude Code plugin as registered, or report it added when its version cannot be
+  read; ignore a begin line left behind, or let remove skip the marker check; drop the inline
+  `mcp_servers` check; take an `.mcp.json` entry with its own `env` for mnemo's; insert a JSON value
+  with a one-line append, or set values that already match; set `enabled` on every add; refresh the
+  backup when the file is still mnemo's own output; replace a dangling symlink, or drop the chmod on
+  the temporary file: each fails its integration test.
+- Accept `--path` with no tool; append `MNEMO_AGENT` and `MNEMO_TOOL` without removing the parent's;
+  require markers in a project's `.codex/config.toml`; say "nothing was written" for the whole run:
+  each fails its command test.
+- Install the latest release over a newer pre-release, compare versions as text, or count a
+  pre-release as newer than its release: the newer-than-latest tests fail. Rename over a `.old`
+  still in use, delete only `mnemo.exe.old` and not `mnemo.exe.old-<random>`, delete whatever
+  starts with `mnemo.exe.old`, or drop the rollback when the new binary cannot be moved into place:
+  the Windows replacement tests fail.
 
 **Deliberately absent.** Removing the in-process gate breaks nothing on Linux or macOS, where the
 file lock already excludes a second descriptor. It is what keeps a process out of its own lock on
 AIX and Solaris, and nothing here can show that, so no control pretends to.
+
+**Also deliberately absent.** The flush before the rename in an integration's write, and removing
+the temporary file after a failed write, have no control: a write or sync failure cannot be produced
+from a test without a fault-injection hook in production code. Neither has the single push on a
+first push: one push and two look the same from outside.
 
 **Also deliberately absent.** The TOML re-parse after removing mnemo's block from a Codex config has
 no control. Once markers are matched as whole lines *and* a block only counts as mnemo's when it
