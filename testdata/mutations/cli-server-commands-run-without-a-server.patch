@@ -1,0 +1,15 @@
+Breaks: `mnemo server invite`, `clients` and `revoke` run on a machine with no server, printing pairing codes for a server that does not exist.
+Must fail: go test ./internal/cli -run '^TestTheServerCommandsNeedAServer$' -count=1
+
+diff --git a/internal/cli/server.go b/internal/cli/server.go
+--- a/internal/cli/server.go
++++ b/internal/cli/server.go
+@@ -329,7 +329,7 @@
+ 	if err != nil {
+ 		return resolved, config.Hosted{}, err
+ 	}
+-	if !resolved.Server.Set() {
++	if false && !resolved.Server.Set() {
+ 		return resolved, config.Hosted{}, fmt.Errorf("this machine has no server to work on. Set one up " +
+ 			"with: mnemo server setup")
+ 	}

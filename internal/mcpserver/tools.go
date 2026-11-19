@@ -236,8 +236,8 @@ func memoryTools() []Definition {
 				Name: "mnemo_guide",
 				Description: "Return mnemo's usage criterion as markdown, for the user to paste into their agent's " +
 					"rules file (AGENTS.md, CLAUDE.md). Use it when the user is setting mnemo up, or when they ask " +
-					"how their agent should use it. Tools that surface MCP prompts already get these rules that " +
-					"way; this is for the ones that do not.",
+					"how their agent should use it. Claude Code already gets these rules from mnemo's plugin " +
+					"skills; this is for the tools that do not.",
 				Annotations: readOnly(),
 				InputSchema: object(nil, schema{
 					"target": choice("Which rules file the snippet is destined for. Only changes the wording of "+

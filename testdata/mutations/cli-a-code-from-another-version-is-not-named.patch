@@ -1,0 +1,15 @@
+Breaks: A code from another version of mnemo is called not a mnemo code at all, so the person goes looking for a different code instead of updating.
+Must fail: go test ./internal/cli -run '^TestAPairingCodeCarriesTheServerAndRefusesEveryWayOfBeingWrong$' -count=1
+
+diff --git a/internal/cli/pairing.go b/internal/cli/pairing.go
+--- a/internal/cli/pairing.go
++++ b/internal/cli/pairing.go
+@@ -57,7 +57,7 @@
+ 	given = strings.TrimSpace(given)
+ 	rest, ok := strings.CutPrefix(given, codePrefix)
+ 	if !ok {
+-		if other := anyVersion.FindString(given); other != "" {
++		if other := anyVersion.FindString(given); false && other != "" {
+ 			return carried, usage("that pairing code is from another version of mnemo (%s). Run mnemo "+
+ 				"update on both machines, then mnemo server invite on the server for a new code.", other)
+ 		}

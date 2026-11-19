@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/mailbox"
+	"github.com/AlexParco/mnemo/internal/remote"
+	"github.com/AlexParco/mnemo/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -124,10 +127,13 @@ func suggestSave(stdin io.Reader) string {
 	path := filepath.Join(dir, input.SessionID+".json")
 	state := loadSessionState(path)
 
-	// A save resets the count. The store's head is read from the files in .git
-	// rather than by running git: this is on the path of every edit, and starting
-	// a process there would be felt.
-	if head := storeHead(resolved.Paths.Store); head != "" && head != state.StoreHead {
+	// Where the store and the post are: here, or on the server.
+	head, waiting := lookAround(resolved)
+
+	// A save resets the count. The head is the commit of the store this chat
+	// saves to, which on a connected machine is the server's: a save made
+	// through it lands there and nowhere here.
+	if head != "" && head != state.StoreHead {
 		if state.StoreHead != "" {
 			state.Edits, state.EditsAtLastNudge = 0, 0
 		}
@@ -142,13 +148,16 @@ func suggestSave(stdin io.Reader) string {
 	// all to a chat that is working hard: it is neither idle, so the watcher's
 	// notification is not what wakes it, nor calling mnemo, so no answer carries
 	// the line. Its next edit is.
-	post := waitingPost(resolved, &state, spanish)
+	post := waitingPost(waiting, &state, spanish)
 
-	saved := true
-	if _, err := os.Stat(resolved.Paths.Store); err != nil {
-		// Nothing has ever been saved here, so there is nothing to nudge about —
-		// but there may still be post, which is why this is no longer the end.
-		saved = false
+	// Nothing has ever been saved, so there is nothing to nudge about — but
+	// there may still be post, which is why this is not the end. Connected, the
+	// store is the server's, and it has been saved to once it has a commit; a
+	// look that failed this time leans on what an earlier one saw.
+	saved := state.StoreHead != ""
+	if resolved.Mode() != config.Connected {
+		_, err := os.Stat(resolved.Paths.Store)
+		saved = err == nil
 	}
 
 	// The edit signal: reliable, and the one that is on by default.
@@ -184,19 +193,11 @@ func nonEmpty(parts ...string) []string {
 // waitingPost is the sentence about messages waiting for this chat, and the
 // empty string when there are none or when this chat has no name.
 //
-// It peeks, which takes no lock and marks nothing read: a hook runs before
-// somebody's edit, and it must never be able to block another agent or to
-// consume the message it is announcing. The chat still reads with mailbox_read.
-func waitingPost(resolved config.Settings, state *sessionState, spanish bool) string {
-	if resolved.Agent == "" || resolved.Machine == "" {
-		return ""
-	}
-	address := resolved.Agent + "@" + resolved.Machine
-	// Everything unread, not only what has not been announced: the number has to
-	// be the number mailbox_read will hand over. Saying "1 message(s) waiting"
-	// and then delivering three is worse than saying nothing.
-	_, waiting, err := mailboxFor(resolved).Peek(address, 0)
-	if err != nil || len(waiting) == 0 {
+// Everything unread, not only what has not been announced: the number has to be
+// the number mailbox_read will hand over. Saying "1 message(s) waiting" and then
+// delivering three is worse than saying nothing.
+func waitingPost(waiting []mailbox.Message, state *sessionState, spanish bool) string {
+	if len(waiting) == 0 {
 		return ""
 	}
 	// What is announced once is each message. Nothing new since the last time
@@ -221,6 +222,52 @@ func waitingPost(resolved config.Settings, state *sessionState, spanish bool) st
 	}
 	return fmt.Sprintf("mnemo: %d message(s) waiting for you, from %s. Read them with mailbox_read.",
 		len(waiting), senders)
+}
+
+// lookAround is the store's head and everything unread for this chat: from this
+// machine's files, or from the server's when connected. Either is empty when it
+// cannot be read, and a chat with no name has no post.
+//
+// The post is peeked at, which takes no lock and marks nothing read: a hook runs
+// before somebody's edit, and it must never be able to block another agent or
+// to consume the message it is announcing. The chat still reads with
+// mailbox_read.
+//
+// Connected, the two are asked at once, within one health-check timeout between
+// them, and the tunnel is not brought up from here. The hook runs before
+// somebody's edit and must never hold it up for ten seconds, or for two timeouts
+// one after the other; the chat's own relay and its watcher bring the tunnel
+// back, and a hook that could not ask simply says nothing.
+func lookAround(resolved config.Settings) (string, []mailbox.Message) {
+	address := ""
+	if resolved.Agent != "" && resolved.Machine != "" {
+		address = resolved.Agent + "@" + resolved.Machine
+	}
+	if resolved.Mode() != config.Connected {
+		var waiting []mailbox.Message
+		if address != "" {
+			_, waiting, _ = mailboxFor(resolved).Peek(address, 0)
+		}
+		return store.Head(resolved.Paths.Store), waiting
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), remote.HealthTimeout)
+	defer cancel()
+	client := remote.New(*resolved.Connection, terminalCaller(resolved.Machine, ""))
+	var waiting []mailbox.Message
+	looked := make(chan struct{})
+	go func() {
+		defer close(looked)
+		if address == "" {
+			return
+		}
+		if answer, err := client.Unread(ctx, address, 0); err == nil {
+			waiting = answer.Messages
+		}
+	}()
+	head, _ := client.Head(ctx)
+	<-looked
+	return head, waiting
 }
 
 // nudge is the sentence, in one language or the other.
@@ -322,41 +369,6 @@ func sweepOldState(dir string, now time.Time) {
 		}
 		_ = os.Remove(filepath.Join(dir, entry.Name()))
 	}
-}
-
-// storeHead is the store's current commit, read from the files in .git.
-//
-// Without running git, because this is on the path of every edit in somebody's
-// session and starting a process there would be felt. What it is used for is
-// noticing that a save happened, so a value that is merely stable and changes
-// when the history does is enough.
-func storeHead(store string) string {
-	git := filepath.Join(store, ".git")
-	head, err := os.ReadFile(filepath.Join(git, "HEAD"))
-	if err != nil {
-		return ""
-	}
-	line := strings.TrimSpace(string(head))
-	ref, isSymbolic := strings.CutPrefix(line, "ref: ")
-	if !isSymbolic {
-		// Detached: HEAD is the commit itself.
-		return line
-	}
-	if loose, err := os.ReadFile(filepath.Join(git, filepath.FromSlash(ref))); err == nil {
-		return strings.TrimSpace(string(loose))
-	}
-	// A packed ref, which is what a freshly cloned store has.
-	packed, err := os.ReadFile(filepath.Join(git, "packed-refs"))
-	if err != nil {
-		return ""
-	}
-	for _, packedLine := range strings.Split(string(packed), "\n") {
-		fields := strings.Fields(packedLine)
-		if len(fields) == 2 && fields[1] == ref {
-			return fields[0]
-		}
-	}
-	return ""
 }
 
 // contextTokens is how much context the session is carrying, from the last usage

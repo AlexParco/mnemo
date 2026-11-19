@@ -1,0 +1,15 @@
+Breaks: A chat opened on a connected machine is answered from that machine's own files instead of the server's, so it reads memory nobody else sees and posts into a mailbox nobody reads, and the conversation splits in two without anyone noticing.
+Must fail: go test ./internal/cli -run '^TestAConnectedChatIsAnsweredFromTheServer$' -count=1
+
+diff --git a/internal/cli/cli.go b/internal/cli/cli.go
+--- a/internal/cli/cli.go
++++ b/internal/cli/cli.go
+@@ -241,7 +241,7 @@
+ 			}
+ 			// Decided once, here: a chat keeps the mode it opened in, and a
+ 			// connected one never touches this machine's files.
+-			if resolved.Mode() == config.Connected {
++			if false && resolved.Mode() == config.Connected {
+ 				return relayCalls(cmd, resolved)
+ 			}
+ 			return answerCalls(cmd, resolved)

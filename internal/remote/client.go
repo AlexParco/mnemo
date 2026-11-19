@@ -17,7 +17,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/AlexParco/mnemo/internal/build"
@@ -39,12 +41,12 @@ const HealthTimeout = 2 * time.Second
 
 // Client is one connected machine's way to its server.
 type Client struct {
-	// Connection is where the server is and what the token is. It is the
-	// resolved config, so nothing here reads the config file itself.
+	// Connection is where the server is and this machine's credential for it.
+	// It is the resolved config, so nothing here reads the config file itself.
 	Connection config.Connection
-	// Caller is who this machine says it is, on every request. The machine and
-	// the agent are identification and not authorisation: whoever holds the
-	// token is the user.
+	// Caller is who this machine says it is, on every request. The machine must
+	// be the one the credential was issued to, or the server refuses; the agent
+	// is identification and not authorisation.
 	Caller mailbox.Caller
 
 	http *http.Client
@@ -88,9 +90,8 @@ func (c *Client) Reachable(ctx context.Context) (Health, error) {
 	if err != nil {
 		return health, err
 	}
-	if status == http.StatusUnauthorized {
-		return health, fmt.Errorf("the server on %s did not accept this machine's token. It was probably "+
-			"rotated: ask for a new pairing code and run mnemo connect <code>", c.Connection.Machine)
+	if refused := c.refused(status, body); refused != nil {
+		return health, refused
 	}
 	if status != http.StatusOK {
 		return health, fmt.Errorf("the server on %s answered %d to a health check: %s",
@@ -111,9 +112,10 @@ func (c *Client) Reachable(ctx context.Context) (Health, error) {
 // Heartbeat claims the caller's name on the server, or renews it.
 //
 // A remote holder lives on a lease because the server cannot see this machine's
-// processes. The refusal, when the name is somebody else's, is kept and shown in
-// the identity line rather than stopping the chat: losing the mailbox is not
-// losing the memory.
+// processes. The refusal, when the name is somebody else's, is handed back as a
+// sentence rather than an error: a chat carries on without its mailbox — losing
+// the mailbox is not losing the memory — and the server says it in the identity
+// line, while a terminal command stops with it.
 func (c *Client) Heartbeat(ctx context.Context) (string, error) {
 	asked := map[string]any{
 		"agent": c.Caller.Name, "machine": c.Caller.Machine, "tool": c.Caller.Tool,
@@ -161,9 +163,9 @@ type Holder struct {
 }
 
 // Describe is the holder in the words a refusal uses, so a person reads the
-// same sentence whether the name is held here or on the server.
+// same sentence whether the mailbox is local or on the server.
 func (h Holder) Describe() string {
-	return mailbox.Occupant{Tool: h.Tool, Via: "remote", Since: h.Since}.Describe()
+	return mailbox.Occupant{Tool: h.Tool, Since: h.Since}.Describe()
 }
 
 // Holding asks who has an address.
@@ -202,8 +204,119 @@ func (c *Client) Unread(ctx context.Context, address string, after int) (Waiting
 	return waiting, json.Unmarshal(body, &waiting)
 }
 
-// do is every request this client makes: the token, the caller's headers, and
-// the answer read whole.
+// Head is the commit the server's store is at, for the save reminder: a save a
+// connected chat makes lands there, and nowhere on this machine.
+func (c *Client) Head(ctx context.Context) (string, error) {
+	status, body, err := c.do(ctx, http.MethodGet, "/v1/store/head", nil)
+	if err != nil {
+		return "", err
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("the server on %s answered %d: %s",
+			c.Connection.Machine, status, strings.TrimSpace(string(body)))
+	}
+	var head struct {
+		Head string `json:"head"`
+	}
+	return head.Head, json.Unmarshal(body, &head)
+}
+
+// Paired is what pairing hands back: this machine's credential, the server's
+// label, and whether this label had a credential before, which now no longer
+// works.
+type Paired struct {
+	Credential string `json:"credential"`
+	Machine    string `json:"machine"`
+	Replaced   bool   `json:"replaced"`
+}
+
+// Pair trades an invitation for this machine's credential. It is the one request
+// sent without a credential, because it is how one is got.
+//
+// The api number goes with it, so a server this binary cannot work with refuses
+// before it spends the invitation.
+func (c *Client) Pair(ctx context.Context, invitation string) (Paired, error) {
+	var paired Paired
+	status, body, err := c.do(ctx, http.MethodPost, "/v1/pair", map[string]any{
+		"invitation": invitation, "machine": c.Caller.Machine, "api": build.API,
+	})
+	if err != nil {
+		return paired, err
+	}
+	if status != http.StatusOK {
+		var refused struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(body, &refused) != nil || refused.Error == "" {
+			refused.Error = strings.TrimSpace(string(body))
+		}
+		return paired, &PairRefused{Machine: c.Connection.Machine, Said: refused.Error}
+	}
+	if err := json.Unmarshal(body, &paired); err != nil || paired.Credential == "" {
+		return paired, fmt.Errorf("the server on %s answered the pairing with something that is not a "+
+			"credential: %s", c.Connection.Machine, strings.TrimSpace(string(body)))
+	}
+	return paired, nil
+}
+
+// PairRefused is the server turning a pairing down: a code it did not issue, one
+// that expired or was used, a label it cannot take, or an api it does not speak.
+// Its sentence is the server's, because the server is the one that knows.
+type PairRefused struct {
+	Machine string
+	Said    string
+}
+
+func (e *PairRefused) Error() string {
+	return fmt.Sprintf("the server on %s refused the pairing: %s", e.Machine, e.Said)
+}
+
+// Unaccepted is the server refusing this machine's credential: unknown, which is
+// a 401, or another machine's, which is a 403. The tunnel is fine — something
+// answered through it — so nothing about the connection can fix it, and the
+// sentence says what does.
+type Unaccepted struct {
+	Machine string
+	Status  int
+	// Said is the server's own sentence, which for a 403 is the one to show.
+	Said string
+}
+
+// Error is the refusal as the relay hands it to an agent, which is not the one
+// who can pair a machine: it is told to tell the user.
+func (e *Unaccepted) Error() string { return e.said("Tell the user to run") }
+
+// ToPerson is the same refusal said to the person at a terminal, who is the one
+// to run the commands rather than the one to pass them on. Both wordings are
+// built here, from one sentence, so that they cannot drift apart; which of the
+// two is shown is decided by whoever prints it.
+func (e *Unaccepted) ToPerson() string { return e.said("Run") }
+
+func (e *Unaccepted) said(run string) string {
+	if e.Status == http.StatusForbidden && e.Said != "" {
+		// The server's own sentence, which already speaks to the person: a
+		// machine label that changed is fixed on the machine, by whoever owns it.
+		return fmt.Sprintf("The server on %s refused this machine: %s Nothing was done.", e.Machine, e.Said)
+	}
+	return fmt.Sprintf("The server on %s does not accept this machine's credential (it was revoked, or this "+
+		"label was paired again). Nothing was done. %s mnemo server invite on %s, then mnemo connect --pair "+
+		"on this machine.", e.Machine, run, e.Machine)
+}
+
+// refused is the Unaccepted for a 401 or a 403, and nil for anything else.
+func (c *Client) refused(status int, body []byte) error {
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return nil
+	}
+	var said struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(body, &said)
+	return &Unaccepted{Machine: c.Connection.Machine, Status: status, Said: said.Error}
+}
+
+// do is every request this client makes: the credential, the caller's headers,
+// and the answer read whole.
 //
 // The body is read into memory rather than streamed because nothing here is
 // large — the largest is a mailbox read, which the server bounds — and because a
@@ -234,30 +347,32 @@ func (c *Client) do(ctx context.Context, method, path string, body any) (int, []
 		request.Header.Set("Content-Type", "application/json")
 	}
 
+	request, failed := watched(request, c.Connection.Machine)
 	response, err := c.http.Do(request)
 	if err != nil {
-		return 0, nil, unreachable(c.Connection.Machine, err)
+		return 0, nil, failed(err)
 	}
 	defer response.Body.Close()
 	said, err := readAll(response)
 	if err != nil {
-		// The request was sent and the server was answering, so whatever it was
-		// asked to do may have happened. That is a different sentence from a
-		// request that never left, because the caller has to do a different
-		// thing about it.
-		return response.StatusCode, nil, &NoAnswer{Machine: c.Connection.Machine, Reason: reason(err)}
+		// The server was answering, so whatever it was asked to do may have
+		// happened — unless all it was asked was to look.
+		return response.StatusCode, nil, failed(err)
 	}
 	return response.StatusCode, said, nil
 }
 
-// Headers are what every request to the server carries: the token, and who is
-// asking.
+// Headers are what every request to the server carries: the credential, and who
+// is asking.
 //
 // The agent is left out when this chat has no name, because a name is what the
 // mailbox admits and a chat without one has memory and nothing else. The
-// instance always goes with it: a name is held by an instance.
+// instance always goes with it: a name is held by an instance. A machine that
+// has no credential yet — the one request that is pairing — sends none.
 func (c *Client) Headers(header http.Header) {
-	header.Set("Authorization", "Bearer "+c.Connection.Token)
+	if c.Connection.Token != "" {
+		header.Set("Authorization", "Bearer "+c.Connection.Token)
+	}
 	header.Set("X-Mnemo-Machine", c.Caller.Machine)
 	header.Set("X-Mnemo-Tool", c.Caller.Tool)
 	if c.Caller.Name != "" {
@@ -274,14 +389,32 @@ func readAll(response *http.Response) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(response.Body, most))
 }
 
-// unreachable is what a caller is told when the request never left: the tunnel
-// is down, or the server is not running.
+// watched is a request that notes whether it was written in full, and failed is
+// what a failure of it is: NotSent or NoAnswer.
 //
-// It says that nothing was done, here or there, because that is the one thing
-// the caller needs in order to decide whether to try again — and it is true
-// precisely because the request was not sent.
-func unreachable(machine string, err error) error {
-	return &NotSent{Machine: machine, Reason: reason(err)}
+// The two are told apart by what the caller has to do, and only one thing makes
+// it NoAnswer: a request that can change something left whole. Before that the
+// server cannot have acted on it — a connection that failed, or a body cut short
+// — so nothing was done, here or there. After it, a timeout or a cut connection
+// says nothing about whether it was carried out. A look (a GET: health, holder,
+// unread, head) changes nothing on the server, so whether it was written does
+// not matter and it is never NoAnswer: a health check that timed out did
+// nothing anywhere, and a caller that only looked can simply look again.
+func watched(request *http.Request, machine string) (*http.Request, func(error) error) {
+	var wrote atomic.Bool
+	trace := &httptrace.ClientTrace{
+		// Each attempt starts unwritten: the transport may send a request again
+		// on a new connection when the first never carried it.
+		GetConn:      func(string) { wrote.Store(false) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) { wrote.Store(info.Err == nil) },
+	}
+	request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
+	return request, func(err error) error {
+		if wrote.Load() && request.Method != http.MethodGet {
+			return &NoAnswer{Machine: machine, Reason: reason(err)}
+		}
+		return &NotSent{Machine: machine, Reason: reason(err)}
+	}
 }
 
 // NotSent is a call that never reached the server.
@@ -290,9 +423,21 @@ type NotSent struct {
 	Reason  string
 }
 
+// Error is the refusal as the relay hands it to an agent. The relay prods the
+// tunnel on every failure, which is what makes "is being restarted" true.
 func (e *NotSent) Error() string {
 	return fmt.Sprintf("mnemo cannot reach the server on %s (%s). Nothing was done, here or there. "+
 		"The tunnel is being restarted; try again in a moment. If it keeps failing, tell the user to run "+
+		"mnemo connect.", e.Machine, e.Reason)
+}
+
+// ToPerson is the same refusal said to the person at a terminal. Nothing there
+// restarts the tunnel when a call fails; the next command does, because every
+// one of them brings the tunnel up before it asks anything, so that is what the
+// person is told to rely on.
+func (e *NotSent) ToPerson() string {
+	return fmt.Sprintf("mnemo cannot reach the server on %s (%s). Nothing was done, here or there. "+
+		"Try again in a moment: the next command brings the tunnel back up. If it keeps failing, run "+
 		"mnemo connect.", e.Machine, e.Reason)
 }
 
@@ -304,10 +449,22 @@ type NoAnswer struct {
 	Reason  string
 }
 
+// Error is the agent's wording, which the relay hands over.
 func (e *NoAnswer) Error() string {
+	return e.said("Check with mnemo_status or mailbox_peers before trying again.")
+}
+
+// ToPerson is the same sentence said to the person at a terminal, who has
+// neither tool: what they can look at is the table, where a message that arrived
+// is counted until it is read. Doing it again blind could send it twice.
+func (e *NoAnswer) ToPerson() string {
+	return e.said("Check with mnemo peers before running it again: a message that arrived is counted " +
+		"under its recipient's UNREAD until it is read.")
+}
+
+func (e *NoAnswer) said(check string) string {
 	return fmt.Sprintf("The connection to the server on %s dropped while it was handling this call (%s). "+
-		"It may or may not have taken effect. Check with mnemo_status or mailbox_peers before trying again.",
-		e.Machine, e.Reason)
+		"It may or may not have taken effect. %s", e.Machine, e.Reason, check)
 }
 
 // reason is the short form of a network failure, for a sentence a person reads.
@@ -327,7 +484,7 @@ func reason(err error) string {
 	}
 }
 
-// trimURL takes the URL out of a network error, because it carries the token's
+// trimURL takes the URL out of a network error, because it carries the tunnel's
 // port and a path nobody reading the sentence needs.
 func trimURL(said string) string {
 	if at := strings.LastIndex(said, ": "); at > 0 {

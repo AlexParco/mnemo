@@ -1,13 +1,14 @@
 package cli
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"net"
 	"os"
 	"runtime"
+	"strings"
+	"text/tabwriter"
 
+	"github.com/AlexParco/mnemo/internal/access"
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/service"
 	"github.com/spf13/cobra"
@@ -17,8 +18,8 @@ import (
 // the others reach.
 //
 // Everything here is about the service, because a server that only runs while
-// somebody is logged in is not a server. What the commands themselves do is
-// small: make a token, write it, install, wait for an answer, print the code.
+// somebody is logged in is not a server, and about who may use it: an invitation
+// per machine, a credential per machine, and a way to take one back.
 
 // DefaultPort is where a server listens. It is on loopback, so the only way it
 // clashes with anything is another mnemo on the same machine.
@@ -29,10 +30,11 @@ func serverCommand() *cobra.Command {
 		Use:   "server",
 		Short: "The machine that stays on, which other machines reach",
 		Long: "A server is a mnemo that keeps the memory and answers for it over an SSH tunnel. It runs as a " +
-			"service, so it is there after a reboot and while nobody is logged in.",
+			"service, so it is there after a reboot and while nobody is logged in. Each machine that uses it " +
+			"pairs once, with a code from setup or invite, and gets a credential of its own.",
 	}
-	command.AddCommand(serverSetupCommand(), serverRestartCommand(),
-		serverRotateCommand(), serverRemoveCommand())
+	command.AddCommand(serverSetupCommand(), serverInviteCommand(), serverClientsCommand(),
+		serverRevokeCommand(), serverRestartCommand(), serverRemoveCommand())
 	return command
 }
 
@@ -40,10 +42,10 @@ func serverSetupCommand() *cobra.Command {
 	var port int
 	command := &cobra.Command{
 		Use:   "setup",
-		Short: "Install and start the server, and print the pairing code once",
-		Long: "It makes a token, writes it to the config, installs the service for this platform, waits for " +
-			"the server to answer, and prints the pairing code. The code carries the token, so it is " +
-			"printed once and never stored anywhere but the other machine's config.",
+		Short: "Install and start the server, and print the first pairing code",
+		Long: "It writes the port to the config, installs the service for this platform, waits for the server " +
+			"to answer, and prints a pairing code for the first machine. A code works once, for an hour; " +
+			"mnemo server invite prints one for each further machine.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return setupServer(cmd, port)
@@ -56,7 +58,7 @@ func serverSetupCommand() *cobra.Command {
 func setupServer(cmd *cobra.Command, port int) error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("mnemo cannot install a service on Windows. `mnemo serve --http` still works " +
-			"when you run it yourself, with a port and a token in the config file")
+			"when you run it yourself, with a port in the config file")
 	}
 	resolved, err := settings()
 	if err != nil {
@@ -73,25 +75,20 @@ func setupServer(cmd *cobra.Command, port int) error {
 	out := cmd.OutOrStdout()
 	manager := service.New(resolved, mnemoPath())
 
-	// Already set up: say so and say what is running, and do not print the code
-	// again. The code carries the token, and a token printed twice is a token in
-	// two scrollbacks.
+	// Already set up: say so and say what is running. Another machine pairs
+	// with a code of its own, which is what invite is for.
 	if state := manager.State(); state.Installed {
 		lines := []string{"a server is already set up here: " + state.Path}
 		if state.RunningKnown {
 			lines = append(lines, "it is "+runningWord(state.Running))
 		}
 		lines = append(lines,
-			"mnemo server rotate prints a new pairing code and stops the old one",
+			"mnemo server invite prints a pairing code for another machine",
 			"mnemo server remove takes the service away; the store and the mailbox stay")
 		return say(out, lines)
 	}
 
 	if err := portFree(port); err != nil {
-		return err
-	}
-	token, err := newToken()
-	if err != nil {
 		return err
 	}
 
@@ -102,7 +99,7 @@ func setupServer(cmd *cobra.Command, port int) error {
 	if err != nil {
 		return err
 	}
-	file.Server.Port, file.Server.Token = port, token
+	file.Server.Port = port
 	if err := file.Save(); err != nil {
 		return err
 	}
@@ -115,28 +112,148 @@ func setupServer(cmd *cobra.Command, port int) error {
 		return err
 	}
 	if installed.Outcome == service.Refused {
-		// The token is in the config and nothing is running. Said plainly,
+		// The port is in the config and nothing is running. Said plainly,
 		// because the next command somebody runs decides which of those two
 		// they fix.
-		return fmt.Errorf("the service was not installed, so nothing is serving yet. The port and the " +
-			"token are in the config file: fix what is above and run mnemo server setup again")
+		return fmt.Errorf("the service was not installed, so nothing is serving yet. The port is in the " +
+			"config file: fix what is above and run mnemo server setup again")
 	}
 
-	healthy := manager.WaitHealthy(port, token, service.HealthTimeout)
+	healthy := manager.WaitHealthy(port, service.HealthTimeout)
 	if err := say(out, []string{healthy.String()}); err != nil {
 		return err
 	}
 	if healthy.Outcome == service.Refused {
-		return fmt.Errorf("the service is installed but it did not answer, so do not hand out a pairing " +
-			"code yet: a client would save a token for something that is not there")
+		return fmt.Errorf("the service is installed but it did not answer, so no pairing code was made: a " +
+			"machine would spend it on something that is not there. When it answers, run mnemo server invite")
 	}
-	return printCode(out, pairing{Machine: machine, Port: port, Token: token})
+	return invite(cmd, resolved, machine, port)
+}
+
+// invite makes one invitation and prints its code.
+func invite(cmd *cobra.Command, resolved config.Settings, machine string, port int) error {
+	secret, expires, err := accessFor(resolved).Invite(cmd.Context())
+	if err != nil {
+		return err
+	}
+	return printCode(cmd.OutOrStdout(), pairing{Machine: machine, Port: port, Invitation: secret}, expires)
+}
+
+// accessFor is this machine's record of who may use its server.
+func accessFor(resolved config.Settings) *access.Access {
+	return access.New(resolved.Paths.Access, access.Options{Locks: resolved.Paths.Locks})
+}
+
+func serverInviteCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "invite",
+		Short: "Print a pairing code for one more machine; it works once, for an hour",
+		Long: "Each machine that uses this server pairs with a code of its own, and gets a credential of its " +
+			"own for it, so one machine can later be cut off with mnemo server revoke and the others keep " +
+			"working. The code is printed once and only its hash is kept here.",
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			resolved, running, err := hostedServer()
+			if err != nil {
+				return err
+			}
+			machine, err := resolved.RequireMachine()
+			if err != nil {
+				return err
+			}
+			return invite(cmd, resolved, machine, running.Port)
+		},
+	}
+}
+
+func serverClientsCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "clients",
+		Short: "List the machines paired with this server, and when each paired",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			resolved, _, err := hostedServer()
+			if err != nil {
+				return err
+			}
+			clients, pending, err := accessFor(resolved).Clients()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			var lines []string
+			if len(clients) == 0 {
+				lines = append(lines, "no machine is paired with this server yet; mnemo server invite prints a "+
+					"code for one")
+			} else {
+				table := &strings.Builder{}
+				writer := tabwriter.NewWriter(table, 0, 0, 3, ' ', 0)
+				fmt.Fprintln(writer, "MACHINE\tPAIRED")
+				for _, known := range clients {
+					fmt.Fprintf(writer, "%s\t%s\n", known.Machine, known.Paired.Local().Format("2006-01-02 15:04"))
+				}
+				if err := writer.Flush(); err != nil {
+					return err
+				}
+				lines = append(lines, strings.Split(strings.TrimRight(table.String(), "\n"), "\n")...)
+			}
+			switch {
+			case pending.Count == 1:
+				lines = append(lines, fmt.Sprintf("1 pairing code not used yet, valid until %s",
+					pending.Until.Local().Format("15:04")))
+			case pending.Count > 1:
+				lines = append(lines, fmt.Sprintf("%d pairing codes not used yet, the last valid until %s",
+					pending.Count, pending.Until.Local().Format("15:04")))
+			}
+			return say(out, lines)
+		},
+	}
+}
+
+func serverRevokeCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "revoke <machine>",
+		Short: "Cut one machine off: its credential stops working at once",
+		Long: "The machine's next request is refused with a sentence telling it to pair again. Every other " +
+			"machine keeps working. To cut everybody off, revoke each machine mnemo server clients lists.",
+		Args: exactly(1, "the label of one machine, as mnemo server clients shows it"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			resolved, _, err := hostedServer()
+			if err != nil {
+				return err
+			}
+			keeper := accessFor(resolved)
+			revoked, err := keeper.Revoke(cmd.Context(), args[0])
+			if err != nil {
+				return err
+			}
+			if !revoked {
+				clients, _, err := keeper.Clients()
+				if err != nil {
+					return err
+				}
+				names := make([]string, 0, len(clients))
+				for _, known := range clients {
+					names = append(names, known.Machine)
+				}
+				if len(names) == 0 {
+					return fmt.Errorf("no machine called %s is paired with this server; none is", args[0])
+				}
+				return fmt.Errorf("no machine called %s is paired with this server. Paired: %s",
+					args[0], strings.Join(names, ", "))
+			}
+			return say(cmd.OutOrStdout(), []string{
+				args[0] + " can no longer reach this server; the other machines are untouched",
+				"to let it back: mnemo server invite here, then mnemo connect --pair on " + args[0],
+			})
+		},
+	}
 }
 
 func serverRestartCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "restart",
-		Short: "Restart the server with the same token",
+		Short: "Restart the server; every paired machine stays paired",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			resolved, running, err := hostedServer()
@@ -153,61 +270,9 @@ func serverRestartCommand() *cobra.Command {
 				// did not come back is the one case where saying nothing would
 				// leave every connected machine failing with no explanation.
 				lines = append(lines, service.New(resolved, mnemoPath()).
-					WaitHealthy(running.Port, running.Token, service.HealthTimeout).String())
+					WaitHealthy(running.Port, service.HealthTimeout).String())
 			}
 			return say(cmd.OutOrStdout(), lines)
-		},
-	}
-}
-
-func serverRotateCommand() *cobra.Command {
-	return &cobra.Command{
-		Use:   "rotate",
-		Short: "New token and pairing code; connected machines must connect again",
-		Long: "The token is replaced, the service restarts with it, and the new pairing code is printed " +
-			"once. Every machine that was connected gets a 401 until it runs mnemo connect with the new " +
-			"code, which is the point: rotating is how a token that got out is taken back.",
-		Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			resolved, _, err := hostedServer()
-			if err != nil {
-				return err
-			}
-			machine, err := resolved.RequireMachine()
-			if err != nil {
-				return err
-			}
-			token, err := newToken()
-			if err != nil {
-				return err
-			}
-
-			file, err := config.Load()
-			if err != nil {
-				return err
-			}
-			port := file.Server.Port
-			file.Server.Token = token
-			if err := file.Save(); err != nil {
-				return err
-			}
-
-			out := cmd.OutOrStdout()
-			manager := service.New(resolved, mnemoPath())
-			result, err := manager.Restart()
-			if err != nil {
-				return err
-			}
-			if err := say(out, []string{result.String()}); err != nil {
-				return err
-			}
-			// The new token is in the config either way, so the code is printed
-			// even when the restart needs a hand: without it the only copy of
-			// the token would be in a file the other machine cannot read.
-			if err := say(out, []string{manager.WaitHealthy(port, token, service.HealthTimeout).String()}); err != nil {
-				return err
-			}
-			return printCode(out, pairing{Machine: machine, Port: port, Token: token})
 		},
 	}
 }
@@ -215,7 +280,7 @@ func serverRotateCommand() *cobra.Command {
 func serverRemoveCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove",
-		Short: "Stop and remove the service; the store and the mailbox stay",
+		Short: "Stop and remove the service and every pairing; the store and the mailbox stay",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			resolved, err := settings()
@@ -231,6 +296,13 @@ func serverRemoveCommand() *cobra.Command {
 				return err
 			}
 
+			// Every credential goes with the server: one set up again later
+			// starts with nobody paired, rather than letting in machines from a
+			// server that was taken down.
+			if err := accessFor(resolved).Forget(cmd.Context()); err != nil {
+				return err
+			}
+
 			// The section goes last: while it is there, `serve --http` still
 			// works by hand, which is what somebody whose service removal half
 			// failed needs.
@@ -238,13 +310,13 @@ func serverRemoveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			file.Server.Port, file.Server.Token = 0, ""
+			file.Server.Port = 0
 			if err := file.Save(); err != nil {
 				return err
 			}
 			return say(out, []string{
-				"the server section is out of the config; the store and the mailbox are untouched",
-				"this machine works on its own files again, as it did before",
+				"the server section is out of the config, and every paired machine is forgotten",
+				"the store and the mailbox are untouched; this machine works on its own files again",
 			})
 		},
 	}
@@ -262,20 +334,6 @@ func hostedServer() (config.Settings, config.Hosted, error) {
 			"with: mnemo server setup")
 	}
 	return resolved, resolved.Server, nil
-}
-
-// newToken is 32 bytes from the operating system, in base64url without padding.
-//
-// Nothing about it is derived from anything: a token that could be worked out
-// from a machine's name or the time it was set up would be a token somebody else
-// can work out too.
-func newToken() (string, error) {
-	value := make([]byte, 32)
-	if _, err := rand.Read(value); err != nil {
-		return "", fmt.Errorf("this machine's source of randomness is not working, so mnemo will not "+
-			"invent a token: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(value), nil
 }
 
 // portFree refuses a port something else is on, before anything is written.

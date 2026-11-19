@@ -1,0 +1,17 @@
+Breaks: A pairing code that is refused is repeated in the refusal, putting a secret into terminals, logs and screenshots.
+Must fail: go test ./internal/cli -run '^TestAPairingCodeCarriesTheServerAndRefusesEveryWayOfBeingWrong$' -count=1
+
+diff --git a/internal/cli/pairing.go b/internal/cli/pairing.go
+--- a/internal/cli/pairing.go
++++ b/internal/cli/pairing.go
+@@ -61,8 +61,8 @@
+ 			return carried, usage("that pairing code is from another version of mnemo (%s). Run mnemo "+
+ 				"update on both machines, then mnemo server invite on the server for a new code.", other)
+ 		}
+-		return carried, usage("that is not a mnemo pairing code: one starts with %s. Run mnemo server "+
+-			"invite on the machine that keeps the memory, and paste what it prints.", codePrefix)
++		return carried, usage("%q is not a mnemo pairing code: one starts with %s. Run mnemo server "+
++			"invite on the machine that keeps the memory, and paste what it prints.", given, codePrefix)
+ 	}
+ 	decoded, err := base64.RawURLEncoding.DecodeString(rest)
+ 	if err != nil {

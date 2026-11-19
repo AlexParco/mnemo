@@ -1,0 +1,15 @@
+Breaks: A request that left whole and lost its answer is said never to have been sent — "Nothing was done, here or there" — so the caller repeats something that may already have happened.
+Must fail: go test ./internal/remote -run '^TestARequestThatLeftAndLostItsAnswerMayHaveTakenEffect$' -count=1
+
+diff --git a/internal/remote/client.go b/internal/remote/client.go
+--- a/internal/remote/client.go
++++ b/internal/remote/client.go
+@@ -410,7 +410,7 @@
+ 	}
+ 	request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
+ 	return request, func(err error) error {
+-		if wrote.Load() && request.Method != http.MethodGet {
++		if false && wrote.Load() && request.Method != http.MethodGet {
+ 			return &NoAnswer{Machine: machine, Reason: reason(err)}
+ 		}
+ 		return &NotSent{Machine: machine, Reason: reason(err)}

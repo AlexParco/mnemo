@@ -1,0 +1,19 @@
+Breaks: A terminal command whose claim reached the server and lost its answer never gives the name back, so it stays taken for the lease and the next chat under it is refused.
+Must fail: go test ./internal/cli -run '^TestACommandWhoseClaimLostItsAnswerStillGivesTheNameBack$' -count=1
+
+diff --git a/internal/cli/postoffice.go b/internal/cli/postoffice.go
+--- a/internal/cli/postoffice.go
++++ b/internal/cli/postoffice.go
+@@ -131,11 +131,11 @@
+ 	// heartbeat whose answer was lost may still have claimed the name; the
+ 	// server gives back only what this instance holds, so a release after a
+ 	// refusal frees nothing that is somebody else's.
+-	defer func() { _ = o.link.client.Release(context.WithoutCancel(ctx)) }()
+ 	refusal, err := o.link.client.Heartbeat(ctx)
+ 	if err != nil {
+ 		return asCommand(err)
+ 	}
++	defer func() { _ = o.link.client.Release(context.WithoutCancel(ctx)) }()
+ 	if refusal != "" {
+ 		return asCommand(&mailbox.Refusal{Message: refusal})
+ 	}

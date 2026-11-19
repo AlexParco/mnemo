@@ -1,0 +1,15 @@
+Breaks: mnemo run on a connected machine asks its own mailbox whether the name is free, where no chat ever claims it, so a second chat opens under a name already held on the server and only finds out from its identity warning.
+Must fail: go test ./internal/cli -run '^TestRunOnAConnectedMachineAsksTheServerWhoHoldsTheName$' -count=1
+
+diff --git a/internal/cli/run.go b/internal/cli/run.go
+--- a/internal/cli/run.go
++++ b/internal/cli/run.go
+@@ -158,7 +158,7 @@
+ // down. A chat that cannot reach its memory is not opened: it would look fine and
+ // refuse every call, and nobody would find out until they needed it.
+ func holderOf(cmd *cobra.Command, resolved config.Settings, machine, address string) (string, bool, error) {
+-	if resolved.Mode() != config.Connected {
++	if true || resolved.Mode() != config.Connected {
+ 		holder, held, err := mailboxFor(resolved).Occupied(cmd.Context(), address)
+ 		return holder.Describe(), held, err
+ 	}

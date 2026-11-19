@@ -1,22 +1,16 @@
-Breaks: the server sends no instructions, so a client that supports neither prompts nor resources gets the tools with none of the rules for using them.
+Breaks: the server sends no instructions, so a client without the plugin gets the tools with none of the rules for using them.
 Must fail: go test ./internal/mcpserver -run '^TestTheInstructionsTravelWithTheConnection$'
 
 diff --git a/internal/mcpserver/server.go b/internal/mcpserver/server.go
-index 0056953..f6031b6 100644
+index 05009fb..3f8d094 100644
 --- a/internal/mcpserver/server.go
 +++ b/internal/mcpserver/server.go
-@@ -23,7 +23,7 @@ func New(version string, call *Call) *mcp.Server {
- 		// that reaches a client supporting neither prompts nor resources, which
- 		// is why they are kept short and why they are a rule text rather than a
- 		// string written here.
+@@ -22,7 +22,7 @@ func New(version string, call *Call) *mcp.Server {
+ 		// The instructions are sent on every connection and are the one channel
+ 		// that reaches every client, which is why they are kept short and why
+ 		// they are a rule text rather than a string written here.
 -		&mcp.ServerOptions{Instructions: criterion.ServerInstructions},
 +		&mcp.ServerOptions{},
  	)
  	Register(server, call)
  	return server
-@@ -117,3 +117,5 @@ func safely(ctx context.Context, handle Handler, call *Call, args Args) (
- func Serve(ctx context.Context, version string, call *Call, transport mcp.Transport) error {
- 	return New(version, call).Run(ctx, transport)
- }
-+
-+var _ = criterion.ConflictRule

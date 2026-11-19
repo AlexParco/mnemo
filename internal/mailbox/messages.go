@@ -56,9 +56,14 @@ func newID(seq int) string {
 	return "m" + strconv.FormatInt(int64(seq), 36) + hex.EncodeToString(suffix)
 }
 
-// stamp is UTC with milliseconds.
+// Stamp is the layout of every time the mailbox writes and mnemo sends: UTC,
+// with milliseconds. One constant, because a reader that parses with another
+// layout gets no time at all.
+const Stamp = "2006-01-02T15:04:05.000Z"
+
+// stamp is a time in that layout.
 func stamp(now time.Time) string {
-	return now.UTC().Format("2006-01-02T15:04:05.000Z")
+	return now.UTC().Format(Stamp)
 }
 
 // readLog reads every message in the log.

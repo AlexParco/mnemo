@@ -136,9 +136,9 @@ func handlePeers(ctx context.Context, call *Call, _ Args) *answer {
 		"messages to it wait.")
 	a.say("%s", call.identity())
 
-	rowsOut := make([]peerRow, 0, len(peers.Peers))
+	rowsOut := make([]PeerRow, 0, len(peers.Peers))
 	for _, peer := range peers.Peers {
-		rowsOut = append(rowsOut, peerRow{
+		rowsOut = append(rowsOut, PeerRow{
 			Address: peer.Address, Tool: peer.Tool, Status: status(peer.Live),
 			Unread: peer.Unread, LastSeen: stamped(peer.LastSeen), You: peer.Caller && mine,
 		})
@@ -147,18 +147,22 @@ func handlePeers(ctx context.Context, call *Call, _ Args) *answer {
 	if mine {
 		you = call.Caller().Address()
 	}
-	return a.with(peersOut{Machine: peers.Machine, You: you, Peers: rowsOut})
+	return a.with(PeersOut{Machine: peers.Machine, You: you, Peers: rowsOut})
 }
 
-type peersOut struct {
+// PeersOut is the structured form of mailbox_peers. It is exported because the
+// terminal commands on a connected machine read it from the server's answer, and
+// a second declaration of the same fields there would drift from this one.
+type PeersOut struct {
 	Machine string `json:"mailbox_machine"`
 	// You is left out for a caller with no name rather than sent empty: a client
 	// reading it would otherwise have an address that is not one.
 	You   string    `json:"you,omitempty"`
-	Peers []peerRow `json:"peers"`
+	Peers []PeerRow `json:"peers"`
 }
 
-type peerRow struct {
+// PeerRow is one address in PeersOut.
+type PeerRow struct {
 	Address string `json:"address"`
 	Tool    string `json:"tool"`
 	Status  string `json:"status"`
@@ -200,7 +204,7 @@ func stamped(at time.Time) string {
 	if at.IsZero() {
 		return ""
 	}
-	return at.UTC().Format("2006-01-02T15:04:05.000Z")
+	return at.UTC().Format(mailbox.Stamp)
 }
 
 func handleSend(ctx context.Context, call *Call, args Args) *answer {
@@ -218,7 +222,7 @@ func handleSend(ctx context.Context, call *Call, args Args) *answer {
 	}
 	return a.say("%s", sentText(fmt.Sprintf("Sent %s to %s.", sent.Message.ID, sent.Message.To), sent.Warning)).
 		say("%s", call.identity()).
-		with(sentOut{Message: sent.Message, Warning: sent.Warning})
+		with(SentOut{Message: sent.Message, Warning: sent.Warning})
 }
 
 func handleReply(ctx context.Context, call *Call, args Args) *answer {
@@ -237,10 +241,11 @@ func handleReply(ctx context.Context, call *Call, args Args) *answer {
 	return a.say("%s", sentText(fmt.Sprintf("Sent %s in reply to %s to %s.",
 		sent.Message.ID, sent.Message.ReplyTo, sent.Message.To), sent.Warning)).
 		say("%s", call.identity()).
-		with(sentOut{Message: sent.Message, Warning: sent.Warning})
+		with(SentOut{Message: sent.Message, Warning: sent.Warning})
 }
 
-type sentOut struct {
+// SentOut is the structured form of mailbox_send and mailbox_reply.
+type SentOut struct {
 	Message mailbox.Message `json:"message"`
 	Warning string          `json:"warning,omitempty"`
 }
@@ -275,10 +280,11 @@ func handleRead(ctx context.Context, call *Call, _ Args) *answer {
 		block(more(got)).
 		block(rule(got.Messages)).
 		say("%s", call.identity()).
-		with(readOut{You: call.Caller().Address(), Messages: messageList(got.Messages), Left: got.Left})
+		with(ReadOut{You: call.Caller().Address(), Messages: messageList(got.Messages), Left: got.Left})
 }
 
-type readOut struct {
+// ReadOut is the structured form of mailbox_read.
+type ReadOut struct {
 	You      string            `json:"you,omitempty"`
 	Messages []mailbox.Message `json:"messages"`
 	// Left is how many are still waiting, left out when none are.

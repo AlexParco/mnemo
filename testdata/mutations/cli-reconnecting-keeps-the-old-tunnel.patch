@@ -1,0 +1,17 @@
+Breaks: Reconnecting with --ssh <new> while a keeper is running leaves that keeper forwarding through the old target: the new keeper finds the lock taken and exits, the check passes through the old tunnel, and connect says it is connected through a target nothing is using.
+Must fail: go test ./internal/cli -run '^TestReconnectingThroughAnotherTargetUsesIt$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -131,10 +131,6 @@
+ 	// would go on forwarding what it was started for — another --ssh, say — and
+ 	// the check below would pass through that old tunnel. Stopped, the keeper
+ 	// started next forwards what was just written.
+-	if err := keeper.Stop(cmd.Context()); err != nil {
+-		undo()
+-		return fmt.Errorf("%w, then run mnemo connect again. Nothing was saved", err)
+-	}
+ 	if err := keeper.Start(); err != nil {
+ 		undo()
+ 		return err

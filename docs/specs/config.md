@@ -15,15 +15,19 @@ Every path below uses the same defaults on Linux, macOS and Windows. On Windows 
 | Locks | `<state>/locks/` |
 | Mailbox | `$MNEMO_MAILBOX_DIR`, else `mailbox.dir`, else `<state>/mailbox/` |
 | Tunnel keeper | `<state>/tunnel/` |
+| Server's invitations and credentials | `<state>/server/`, on a server machine |
 | Logs | `<state>/logs/` |
 | Save reminder state | `<state>/suggest-save/` |
 
 - An environment variable set to an empty string counts as unset.
 - Relative paths from the environment or the config file are resolved against the current
   directory once, when the setting is read, and used as absolute paths from then on.
-- The config file is created with mode `0600` and its directory with `0700`. It can hold the
-  server token. On Windows the file inherits the user profile's ACL, which already limits it
-  to the user.
+- The config file is created with mode `0600` and its directory with `0700`. On a client machine
+  it holds the credential the server issued to it. On Windows the file inherits the user profile's
+  ACL, which already limits it to the user.
+- `<state>/server/` is created with mode `0700`, and `access.json` in it with `0600`. It holds the
+  hashes of the server's invitations and of its clients' credentials, never the secrets; its format
+  is in [remote.md](remote.md#invitations-and-credentials).
 
 ## Format
 
@@ -43,21 +47,20 @@ autopush = false
 dir = ""                     # optional
 
 [server]                     # written by `mnemo server setup` on the server machine
-port = 7433
-token = "…"
+port = 7433                  # the only key: who may connect is in <state>/server/
 
 [[remotes]]                  # written by `mnemo connect` on a client machine
 machine = "vps"              # the server's machine label, from the pairing code
 ssh = "user@vps"             # the SSH target the user entered
 server_port = 7433           # from the pairing code
 local_port = 7433            # chosen by connect
-token = "…"                  # from the pairing code
+token = "…"                  # this machine's credential, issued by the server when it paired
 connected = true             # false after `mnemo disconnect`
 ```
 
 - `remotes` is a list so a second server can be added later without a migration. Only one
-  entry is supported now: `connect` with a different code replaces the existing entry after
-  asking.
+  entry is supported now: pairing with a code for a different server replaces the existing entry
+  after asking.
 - The file is written atomically: a temporary file in the same directory, then a rename.
 
 ## Resolution
@@ -115,7 +118,8 @@ mnemo config unset <key>             remove a key from the config file
   `set` refuses them and names the command to use.
 - Values are validated before writing: `lang` must be `en` or `es`, `store.autopush` must be
   `true` or `false`, `machine` must normalise to a non-empty label and is stored normalised.
-- The printed output never shows a token. It shows `set` in its place.
+- The printed output never shows a credential, nor anything from a pairing code. The server's
+  `[server]` section is shown as its port; a remote is shown as the mode line.
 - A running `mnemo serve` reads the file when it starts. A change reaches open chats when they
   are restarted, and `set` says so.
 

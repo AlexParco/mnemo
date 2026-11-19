@@ -1,0 +1,15 @@
+Breaks: Any label is paired as it is given, so a client called `Laptop 1` holds addresses no other machine can write, and the invitation is spent on it.
+Must fail: go test ./internal/access -run '^TestALabelThatCannotBeAClientsIsRefused$' -count=1
+
+diff --git a/internal/access/access.go b/internal/access/access.go
+--- a/internal/access/access.go
++++ b/internal/access/access.go
+@@ -176,7 +176,7 @@
+ // on every address.
+ func (a *Access) Pair(ctx context.Context, secret, machine, server string) (Paired, error) {
+ 	var paired Paired
+-	if machine == "" || memory.NormalizeMachine(machine) != machine {
++	if machine == "" || memory.NormalizeMachine(machine) == "" {
+ 		return paired, &Refusal{BadLabel, fmt.Sprintf("%q is not a machine label mnemo would give: a label is "+
+ 			"lower-case letters, digits and dashes. Set one on that machine with mnemo config set machine "+
+ 			"<label>", machine)}

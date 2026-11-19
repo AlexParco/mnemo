@@ -88,16 +88,12 @@ func Resolve(file *File, flags Overrides) Settings {
 	s.source["mailbox"] = pick(env("MNEMO_MAILBOX_DIR") != "", Source{"env", "MNEMO_MAILBOX_DIR"},
 		file.Mailbox.Dir != "", Source{"config", "mailbox.dir"})
 
-	s.Server = Hosted{Port: file.Server.Port, Token: file.Server.Token}
+	s.Server = Hosted{Port: file.Server.Port}
 	// The first connected entry wins, and the first entry at all when none is
 	// connected: `remotes` is a list so a second server can be added later, and
 	// only one is supported now.
 	for i := range file.Remotes {
-		remote := file.Remotes[i]
-		carried := Connection{
-			Machine: remote.Machine, SSH: remote.SSH, ServerPort: remote.ServerPort,
-			LocalPort: remote.LocalPort, Token: remote.Token, Connected: remote.Connected,
-		}
+		carried := Connection(file.Remotes[i])
 		if s.Connection == nil || carried.Connected {
 			s.Connection = &carried
 		}
@@ -318,12 +314,11 @@ func toolLabel(name string) string {
 // A machine is a server when the config has a `[server]` section, and a server
 // never connects to another one: its files are the ones everybody else reaches.
 type Hosted struct {
-	Port  int
-	Token string
+	Port int
 }
 
 // Set reports whether a server is configured here.
-func (h Hosted) Set() bool { return h.Port != 0 && h.Token != "" }
+func (h Hosted) Set() bool { return h.Port != 0 }
 
 // Connection is the server this machine uses instead of its own files.
 //
@@ -332,6 +327,10 @@ func (h Hosted) Set() bool { return h.Port != 0 && h.Token != "" }
 // walking a list and deciding what `connected` means for itself. A disconnected
 // entry is kept here too, because `mnemo connect` with no code returns to it and
 // `mnemo config` says where it would go.
+//
+// Its fields are Remote's, in Remote's order, so that each converts to the other
+// with a plain conversion and a field added to one and not the other stops the
+// build instead of being dropped on the way through.
 type Connection struct {
 	// Machine is the server's label, which is also where its addresses live.
 	Machine string
@@ -340,7 +339,9 @@ type Connection struct {
 	// of the tunnel, which is what anything here talks to.
 	ServerPort int
 	LocalPort  int
-	Token      string
+	// Token is this machine's credential: the server issued it when this
+	// machine paired, and it is bound to this machine's label.
+	Token string
 	// Connected is false after `mnemo disconnect`, which keeps the entry so it
 	// can be reopened without the code.
 	Connected bool

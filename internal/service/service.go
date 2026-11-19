@@ -6,10 +6,10 @@
 // dependency decided. Everything that leaves this package goes through one
 // injected command runner, so a test never touches systemd, launchd or sudo.
 //
-// Nothing here knows the token. It is in the config file, mode 0600, and the
-// service reads it from there: a token in a unit file or in a plist would be
-// world-readable, and a token in the command line would be visible to every
-// process on the machine.
+// Nothing here knows a secret. The server's port is in the config file, and who
+// may use it is in <state>/server/, mode 0600, which the service reads on every
+// request: a secret in a unit file or in a plist would be world-readable, and
+// one in the command line would be visible to every process on the machine.
 package service
 
 import (
@@ -160,8 +160,8 @@ func (m *Manager) Install() (Result, error) {
 	}
 }
 
-// Restart restarts the service, leaving the config alone. The token lives in the
-// config, so a restart picks up a rotated one without this package knowing it.
+// Restart restarts the service, leaving the config alone. Credentials are read
+// from their file on every request, so a restart changes nothing about them.
 func (m *Manager) Restart() (Result, error) {
 	switch m.Platform {
 	case Windows:

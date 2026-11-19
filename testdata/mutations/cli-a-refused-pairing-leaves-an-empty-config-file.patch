@@ -1,0 +1,27 @@
+Breaks: A pairing writes the connection into the config before the server has answered and takes it back out when the server refuses, so a refused code leaves an empty config file on a machine that had none, and rewrites the one a machine had.
+Must fail: go test ./internal/cli -run '^TestConnectPairsThroughTheTunnelAndSavesOnlyThen$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -213,6 +213,11 @@
+ 	// leaves a file behind where there was none. A keeper already running is
+ 	// left alone for the same reason: until the pairing has happened, the
+ 	// connection it keeps is still this machine's connection.
++	previous := file.Remotes
++	file.Remotes = []config.Remote{config.Remote(wanted)}
++	if err := file.Save(); err != nil {
++		return err
++	}
+ 	held, err := tunnel.Hold(config.Remote(wanted))
+ 	if err != nil {
+ 		return err
+@@ -220,6 +225,8 @@
+ 	defer held.Close()
+ 	paired, err := pairThrough(cmd, trying, heldOpen{held}, carried.Invitation)
+ 	if err != nil {
++		file.Remotes = previous
++		_ = file.Save()
+ 		return err
+ 	}
+ 

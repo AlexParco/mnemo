@@ -86,14 +86,16 @@ mnemo's sharing is between your own machines and your own agents.
 
 ```
 SERVER, on the machine that stays on
-mnemo server setup [--port N]           install and start the server as a service, generate the token, print the pairing code once
-mnemo server restart                    restart with the same token
-mnemo server rotate                     new token and pairing code, restart; connected clients must connect again
-mnemo server remove                     stop and remove the service; the store and mailbox stay
+mnemo server setup [--port N]           install and start the server as a service, print the first pairing code
+mnemo server invite                     print a pairing code for one more machine; it works once, for an hour
+mnemo server clients                    the machines paired with this server, and when each paired
+mnemo server revoke <machine>           cut one machine off; the others keep working
+mnemo server restart                    restart the service; every paired machine stays paired
+mnemo server remove                     stop and remove the service and every pairing; the store and mailbox stay
 
 CONNECTION, on each client machine
-mnemo connect <code> [--ssh TARGET]     paste the pairing code, enter the SSH connection, save it, open the tunnel
-mnemo connect                           reopen the tunnel from what is saved
+mnemo connect --pair [--ssh TARGET]     paste a pairing code when asked (or pipe it in), enter the SSH connection, pair, open the tunnel
+mnemo connect                           reopen the tunnel from what is saved; pairs instead when nothing is saved
 mnemo disconnect                        close the tunnel and go back to local mode
 
 TOOLS
@@ -101,6 +103,7 @@ mnemo mcp add                           register mnemo in every tool found: Clau
 mnemo mcp add claude                    only one; for Claude Code this installs mnemo's plugin; same for codex and opencode
 mnemo mcp add claude --path P           write to a specific file instead
 mnemo mcp remove [claude]               remove mnemo's entry from one tool, or from all
+mnemo mcp status                        which tools mnemo is registered in, and where the store is
 
 AGENTS
 mnemo run claude --name X [dir] [-- args]      open an agent with that name; args after -- go to the tool
@@ -214,12 +217,18 @@ One `mcp add`, and after that everything is `run`.
 
 ```
 # on the server machine
-$ mnemo server setup                              prints the pairing code
+$ mnemo server setup                              prints a pairing code for the first laptop
+$ mnemo server invite                             another code, for each further laptop
 $ mnemo mcp add claude                            only if this machine also runs agents
 $ mnemo run claude --name orchestrator ~/api      orchestrator@vps
 
 # on a laptop
-$ mnemo connect <code>                            asks for user@host, opens the tunnel
+$ mnemo connect --pair                            asks for the code and for user@host, opens the tunnel, pairs
+  Pairing code from mnemo server setup or mnemo server invite: mnemo2_…
+  SSH connection to vps (user@host, or an alias from ~/.ssh/config): me@vps
+  Paired with vps as laptop1.
+  Connected to vps through me@vps.
+  Chats opened from now on use it; restart open chats to switch them.
 $ mnemo mcp add claude
 $ mnemo run claude --name chat-a ~/web            chat-a@laptop1
 $ mnemo run claude --name chat-b ~/docs           chat-b@laptop1
@@ -242,6 +251,21 @@ $ mnemo read --name alex
 
 After a reboot the laptop needs no command. Opening an agent brings the tunnel back.
 
+A laptop that is lost is cut off from the server, and only that one:
+
+```
+# on the server
+$ mnemo server clients
+  MACHINE   PAIRED
+  laptop1   2026-10-27 14:03
+  laptop2   2026-10-27 14:10
+$ mnemo server revoke laptop2
+  laptop2 can no longer reach this server; the other machines are untouched
+```
+
+Its chats are told the server no longer accepts its credential, and that pairing again is
+`mnemo server invite` on the server and `mnemo connect --pair` on the laptop.
+
 ## Identity
 
 - **Every address is `name@machine`.** A message says which machine and which chat
@@ -263,8 +287,12 @@ After a reboot the laptop needs no command. Opening an agent brings the tunnel b
 
 ## Server
 
-- **It listens on 127.0.0.1 and requires the token on every request.** Another machine
-  reaches it through an SSH tunnel, and the port is never opened to a network.
+- **It listens on 127.0.0.1 and requires a client machine's credential on every request.**
+  Another machine reaches it through an SSH tunnel, and the port is never opened to a network.
+- **Every client machine has its own credential.** It pairs once with a code from `server setup`
+  or `server invite`, and `server revoke` cuts one machine off without touching the others. The
+  server keeps only hashes, and the machine a request comes from is the one its credential was
+  issued to, whatever a header says.
 - **Linux:** a systemd user service with lingering enabled. It needs no sudo, runs as the
   user, starts at boot and survives restarts. Setup checks lingering and says so when it
   is off.
@@ -280,8 +308,10 @@ After a reboot the laptop needs no command. Opening an agent brings the tunnel b
 
 ## Connection
 
-- **The pairing code carries the token, the port and the server's machine label.** It is
-  a secret, printed once.
+- **The pairing code carries a one-time invitation, the port and the server's machine label.**
+  It works once, for an hour, and is printed once. `connect` reads it from stdin — it asks for it,
+  or takes it from a pipe — and never as an argument, which would leave it in the shell's history
+  and in every process listing: the same reason `store remove` reads its confirmation from stdin.
 - **`connect` always asks for the SSH connection**: `user@host`, or an alias from
   `~/.ssh/config`. `--ssh` gives it without a prompt. Key-based SSH is required.
 - **The tunnel is kept by a background process** that `connect` starts. Anything that needs
@@ -299,9 +329,9 @@ After a reboot the laptop needs no command. Opening an agent brings the tunnel b
 ## Tools and agents
 
 - **`mcp add` writes to each tool's global MCP config**, and `--path` writes elsewhere.
-- **The entry it writes has no URL, no token and no name.** It runs `mnemo serve` and says
+- **The entry it writes has no URL, no credential and no name.** It runs `mnemo serve` and says
   which tool it is. In local mode that process works on the machine's files. When
-  connected, it reads the token from mnemo's own config, readable only by the user, and
+  connected, it reads the machine's credential from mnemo's own config, readable only by the user, and
   talks to the server. In both, it takes the agent's name from the environment that
   `mnemo run` sets. There is one `mnemo` entry per tool, and no secret in the tools' config.
 - **`run` stops when `mcp add` is missing**, instead of fixing it silently. Being connected
@@ -372,10 +402,10 @@ would hide that anything was tried, so what was there stays visible.
 ## Settings
 
 - **Settings live in `~/.config/mnemo/config.toml`**, written by mnemo commands, with mode
-  `0600` because it can hold the server token.
+  `0600` because a client machine keeps its credential there.
 - **An environment variable overrides the file**, and a flag overrides both. `MNEMO_DIR`,
   `MNEMO_REMOTE` and the rest are listed in [specs/config.md](specs/config.md).
-- **`mnemo config`** shows each value and where it came from. It never prints a token.
+- **`mnemo config`** shows each value and where it came from. It never prints a credential.
 
 ## Installation
 
@@ -421,7 +451,9 @@ checked when the part that depends on it is built.
    accepted. It is unknown whether `CODEX_HOME` moves `config.toml`.
 5. **The Go MCP SDK, v1.8.0.** The stateless Streamable HTTP handler must work behind the
    relay's client session, with its standalone event stream disabled. Request headers must
-   reach tool handlers in stateless mode.
+   reach tool handlers in stateless mode. **Checked** with the relay wired in, end to end with two
+   client machines and a server on one host: the handshake, the tool list, forwarded calls with
+   their structured content, and the caller's machine and name reaching the handlers.
 6. **The MCP client names** each tool sends in its handshake, which only name the tool when
    nothing else does.
 7. **Windows clients.** The tunnel keeper must run detached, a running `mnemo.exe` must be

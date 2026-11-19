@@ -11,27 +11,61 @@ these tests require of them, and this document is the list of those behaviours.
 - **Real processes over imports** wherever a boundary exists: the built binary, real MCP clients,
   real git, real HTTP. Unit tests cover parsers and algorithms.
 - **Hermetic environment.** No test can reach the developer's store, hub, config, tools or SSH.
+  CI runs the suite and the controls with `GIT_CONFIG_GLOBAL=/dev/null` and
+  `GIT_CONFIG_NOSYSTEM=1`, as on a machine that has never configured git: hubs created with a bare
+  `git init --bare` took the developer's `init.defaultBranch`, and seven tests that push and clone
+  `main` passed on every laptop and failed on a fresh one. A test names the branch, as the code does.
+- **Nothing a test starts outlives it.** That includes the tunnel keeper, which is detached on
+  purpose and so is stopped by nothing else: a test whose commands may start one registers a cleanup
+  that stops it, looking twice a moment apart so a keeper started as the test ended is caught too.
+  Two `connect` tests once left a keeper and its ssh stand-in running for ever, forwarding to a
+  server that was gone. `pgrep -af "mnemo tunnel"` after a run shows nothing new. What a test
+  builds goes too: the ssh stand-in is built beside the package's mnemo binary, in the directory
+  `TestMain` removes, after one temporary directory per run was once left behind.
 - **Race detector on.** The suite runs with `go test -race`.
 - **Deterministic.** Clocks and random sources are injected where the behaviour depends on them:
   retention, leases, dates in files, tokens in ids.
+- **The docs name what exists.** `internal/archtest` reads `README.md` and every Markdown file
+  under `docs/`, and fails on a path of this repository that one names and that is not there — a
+  package, a script, a fixture directory. This spec described a harness in a `testutil` package long
+  after that package was dropped, and nothing noticed, because no other test reads prose. A path cut
+  short by a placeholder is checked up to the placeholder. `docs/ideas.md` is left out: it quotes
+  other projects' layouts on purpose.
 - **Skipping is not passing.** A test that needs `git` fails in CI when it is missing, instead of
   skipping.
 
 ## Harness
 
-`internal/testutil` provides:
+There is no shared harness package: each package keeps the few helpers its tests need, next to them,
+so a helper never imports what the dependency table forbids the package itself (see
+[architecture.md](../architecture.md)). What they provide:
 
-- **`Env(t)`** creates temporary directories and sets `HOME`, `USERPROFILE`, `XDG_CONFIG_HOME`,
-  `XDG_DATA_HOME` and `XDG_STATE_HOME` to them. It sets `MNEMO_CONFIG` to a temporary file and
-  clears every other `MNEMO_*` variable. It sets `GIT_CONFIG_GLOBAL` to a temporary file with a test
-  identity and `GIT_CONFIG_NOSYSTEM=1`. It puts a directory of stub executables first on the PATH.
-- **The binary**, built once per package run with the race detector, for process tests.
-- **Fixture stores** copied from `testdata/store/`. That fixture is an old store and is never
-  modified, so every change is tested against data written before it.
-- **Hubs:** bare repositories in temporary directories, and two or more clones acting as machines.
-- **Stubs** for `claude`, `codex`, `opencode` and `ssh`. Each records its arguments, working
-  directory and environment in a file. The `ssh` stub reads the `-L` specification and forwards TCP
-  locally, so the tunnel keeper runs its real loop without a real SSH server.
+- **An isolated environment per test**, so nothing of the developer's own store, config or git setup
+  leaks in:
+  - `isolate` in `internal/gitx` and `internal/store` points `HOME`, `USERPROFILE` and
+    `XDG_CONFIG_HOME` at `t.TempDir()`, sets `GIT_CONFIG_GLOBAL` to a temporary file (with a test
+    identity when asked) and `GIT_CONFIG_NOSYSTEM=1`, and clears the git identity variables;
+    `internal/mcpserver/write_test.go` does the same for its git tests.
+  - `isolate` in `internal/config` points `HOME` and `USERPROFILE` at `t.TempDir()` and clears the
+    XDG directories and every `MNEMO_*` variable.
+  - `machine` in `internal/cli` builds the environment a mnemo process runs with: `HOME` and the
+    XDG directories in `t.TempDir()`, a store there when asked; `mailboxEnv` adds a mailbox
+    directory to it. Tests that commit add `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM=1`.
+- **The binary**, built once per package run by `binary` in `internal/cli/serve_test.go` and removed
+  by its `TestMain`, for the tests that run mnemo as a process. It is built without the race
+  detector; the race detector covers the same code through the in-process tests, because CI runs
+  the suite with `go test -race ./...`.
+- **The fixture store** in `testdata/store/`, read by the `internal/memory` tests. It is an old store
+  and is never modified, so every change is tested against data written before it.
+- **Hubs:** bare repositories created with `git init --bare -b main` in temporary directories
+  (`newHub` in `internal/gitx` and `internal/store`), with two or more clones acting as machines.
+  The branch is named explicitly: a hub that took the machine's default branch passed on every
+  laptop set to `main` and failed on a fresh CI runner.
+- **An ssh stand-in**, `internal/cli/testdata/fakessh`, built beside the binary. It reads the `-L`
+  specification and forwards TCP locally, so the tunnel keeper and `connect` run their real loops
+  without an SSH server. `claude`, `codex` and `opencode` are not stubbed: the integrations edit the
+  tools' config files, which the tests create in the temporary home, and the one check that needs
+  `claude` itself skips when it is not installed.
 - **MCP clients:** the SDK's client over the command transport for stdio, and over the Streamable
   HTTP transport for the server.
 
@@ -106,7 +140,7 @@ Each list below is behaviour, not a test-per-function list.
 - A missing file is not an error. Broken TOML names the file.
 - A rewrite keeps every key mnemo does not understand, including fields inside a `[[remotes]]`
   entry, and does not turn mnemo's own keys into unknown ones.
-- The file is written `0600` in a `0700` directory, the token survives it, no temporary file is
+- The file is written `0600` in a `0700` directory, a client's credential survives it, no temporary file is
   left behind, and the destination is replaced by a rename — proved with a hard link, because
   nothing else tells a rename from a write in place after the fact.
 - The agent name and the tool come only from the environment and never reach the file.
@@ -364,8 +398,8 @@ Every one of these is a way to damage a file mnemo did not write.
   the directory is still empty afterwards.
 - Unsetting a key that was never set says nothing changed.
 - A machine label that normalises to nothing is warned about, with what to type.
-- `mnemo config` names where every value came from, prints the token as `set` and never as itself,
-  and names the config file.
+- `mnemo config` names where every value came from, never prints a credential, and names the
+  config file.
 - `config set` validates before writing: a language mnemo cannot render, an autopush that is
   neither true nor false, and a machine label that normalises to nothing are all refused. A label
   is stored normalised. A section another command owns is refused by name.
@@ -599,9 +633,9 @@ user's machines are.
 
 ### Server and connection
 
-- The server listens on loopback only, and refuses to start without a token.
-- No token or a wrong one gets 401 before any work; malformed requests get the right status; unknown
-  paths get 404.
+- The server listens on loopback only, and refuses to start without a port.
+- No credential or an unknown one gets 401 before any work; malformed requests get the right status;
+  unknown paths get 404.
 - An authorised client gets the whole surface. Header identity names the caller. A missing machine
   header gets 400.
 - A message crosses from a remote instance to a local stdio chat on the server, and the reply comes
@@ -611,13 +645,32 @@ user's machines are.
 - Health reports the version and `api`, and a client with a different `api` refuses with the update
   message.
 - Pairing codes round-trip, and a malformed code saves nothing.
-- `connect` saves nothing when SSH fails, when the token is wrong, or when the machine labels are
-  equal.
+- `connect` saves nothing when SSH fails, when the server refuses the code, or when the machine
+  labels are equal — and "nothing" is the file: a machine that had no config file still has none,
+  and one that had a file has it byte for byte.
 - The tunnel keeper runs one instance per machine, restarts SSH with backoff, exits when
   disconnected, and is started on demand by `serve`, `watch` and `run`.
 - The relay forwards calls and results unchanged. It returns the not-sent and sent-without-answer
   refusals in the right cases, never writes to local files while connected, and releases its name
   on exit.
+- The connected half, through the built binary against a real server: a chat on a connected machine
+  is answered from the server's store, holds its name there from before the first call and gives it
+  back when it closes, and its message lands in the server's mailbox and not in its own. Two
+  connected machines hold a conversation from the terminal — a send from one is read on the other
+  and the reply comes back — `peers` names the server and the SSH connection, and every name is
+  given back. The watcher and the hook on a connected machine announce what waits on the server.
+  `run` refuses a name a chat holds on the server, in the same words, and opens once it is free.
+  With the tunnel down, opening a chat brings it up before the first call, and so does a terminal
+  command.
+- The save reminder on a connected machine counts against the server's store: a save made through
+  the server resets the count, and this machine's own store decides neither the reset nor whether
+  there is anything to nudge about. Against a server that accepts and never answers, the hook holds
+  the edit for one health-check timeout at most, and starts no keeper.
+- The server's own commands against a running server with two machines paired: `invite` prints a
+  code that decodes to the server and is stored only as a hash, `clients` lists both machines and
+  the unused code and prints no credential, `revoke` cuts one off — its `peers` is told its
+  credential is not accepted and what to run where — while the other keeps working, and revoking a
+  label nobody paired with names the ones that did. Without a server, all three say to set one up.
 - Service files: the rendered systemd unit and plist match the spec exactly. Actually installing a
   service is part of the release checklist, not of the automated suite.
 
@@ -663,25 +716,62 @@ user's machines are.
   ways to give it. The name may come from the environment.
 - A refusal and a warning printed from a terminal name `mnemo peers`, not `mailbox_peers`.
 
+### Invitations and credentials
+
+- An invitation pairs one machine once; the second time it is refused, saying it was used and by
+  whom, and no second client appears.
+- An invitation an hour and a minute old is refused as expired and makes no client; one 59 minutes
+  old works.
+- A day after it expires an invitation is dropped from the file, and reads as one never issued.
+- The file holds hashes and never an invitation or a credential, with mode `0600` in a `0700`
+  directory.
+- Revoking one machine stops its credential and leaves the other's working; revoking a label nobody
+  paired with says so.
+- Pairing a label again says it replaced a credential, and the old one stops working.
+- A label mnemo would not give, and the server's own label, are refused without spending the
+  invitation.
+- Eight machines presenting one invitation at the same moment, each through an `Access` of its own
+  as each request on a server is, pair exactly one between them; the others are told it was used.
+  Every one starts together and the clock each reads between reading the file and writing it back
+  takes its time, so without the lock all of them would read the invitation as unused — the race
+  is the same on every run, not a matter of luck.
+- `Clients` lists who paired and what is pending, and forgetting removes everything.
+
 ### The server's HTTP interface
 
-- Nothing is answered without the token: no header, an empty one, another scheme, a wrong token, the
-  right one with a character added — each is a 401 with `WWW-Authenticate: Bearer realm="mnemo"` and
-  a body of the same shape as every other error, and none of them carries the token back. A
-  lower-case `bearer` is accepted, because a client that sends it is not wrong.
+- Nothing is answered without a credential the server issued: no header, an empty one, another
+  scheme, a wrong credential, the right one with a character added — each is a 401 with
+  `WWW-Authenticate: Bearer realm="mnemo"` and a body of the same shape as every other error, which
+  says to run `mnemo server invite` and `mnemo connect --pair`, and none of them carries the
+  credential or the server's label back. A lower-case `bearer` is accepted, because a client that
+  sends it is not wrong.
+- Pairing trades an invitation for a credential without one: a body that is not JSON, no
+  invitation, another api, a label mnemo would not give, and the server's own label are each
+  refused with their own status and leave the invitation unspent; then it pairs, the credential
+  works, the same invitation again is refused naming who used it, and a made-up one is its own
+  sentence.
+- The machine is the credential's: a header naming another machine, a tool call from another
+  machine, a heartbeat for another machine's address, and a look at another machine's post are each
+  a 403, while the credential's own machine is answered.
+- A revoked credential is refused on the next request, with no restart, and the other machine's
+  keeps working.
+- `/v1/store/head` is the server's own store's HEAD, and empty for a store that is not a
+  repository.
 - Health says the version, the api number and the machine. The api number is the point: a client
   checks it before it trusts anything else.
 - A heartbeat claims a name on a lease and says how long it is; the same instance again is a renewal;
   another instance is a 409 whose body names the holder's tool and when it opened. A release takes
-  only an instance, because that is all a client sends, and releasing nothing is not an error.
+  only an instance, because that is all a client sends, and releasing nothing is not an error. It
+  gives back only a name on the credential's machine: another machine's instance, named with this
+  machine's credential, keeps its name.
 - The holder endpoint answers what `mnemo run` on another machine asks. Unread is a peek: asked twice
   it answers twice, and an empty answer is an empty list rather than `null`.
 - A tool call says which machine and which tool is asking, and an agent without an instance is
   refused: a name is held by an instance. The caller's machine is the caller's and the files are the
   server's, which is what decides whose pending work is whose — the answer says both.
 - A wrong path is a 404, a wrong method a 405 with `Allow`, a body over the limit a 413, a body that
-  is not the JSON expected a 400. Half a server — a port with no token, or a token with no port — is
-  not a server. It listens on loopback and nowhere else.
+  is not the JSON expected a 400. A server section with no port is not a server. It listens on
+  loopback and nowhere else.
 - The test mailbox fails the test if anything asks whether a process is alive: a remote holder lives
   on a lease, and nothing may fall back to a process check for a machine it cannot see.
 
@@ -691,27 +781,79 @@ user's machines are.
   against each other's imitations agree about the imitation.
 - The check before anything else is the api number, not merely that something answered. A server
   speaking another one is refused by number, and the refusal says to update the older machine. A
-  token the server does not know says the code was probably rotated.
+  credential the server does not know says what to run to pair again.
+- A machine revoked while its chat is open is told on its next call that its credential is not
+  accepted, with `mnemo server invite on <server>` and `mnemo connect --pair` — not that the
+  connection dropped — and so is its health check.
 - A name refused on the server comes back as something to say, not as a failure: the chat carries on
   without a mailbox and the identity line says why. Losing the mailbox is not losing the memory.
 - The relay offers the same tools as a local mnemo and forwards every call. What the server said
   arrives unchanged, refusals included.
 - A call that cannot reach the server says whether it was sent, because the agent has to do a
   different thing about each. A run of failures prods the tunnel once, not once per call.
+- A request written whole whose connection is then cut, or whose time runs out, may have taken
+  effect and says so — through the client and through the relay alike — while a dead port is never
+  sent. A look cut the same way is not sent either: it changes nothing, so nothing was done.
 - A chat that was refused its name does not release somebody else's hold on the way out.
+- A chat whose name another instance holds on the server cannot read, send or reply under it, and
+  its identity line says why. The post it would have read is still there for the chat that has the
+  name.
+- The relay asks the api number before it forwards anything, and a server on another number is
+  never sent the call.
+- A name held through the server is described with its tool and the time, and not as being on
+  another machine: the person refused it is on the machine the address names.
 
 ### `serve --http`, `connect` and the pairing code
 
-- The server reads its port and token from the config, logs the version, the address and whose files
-  it answers for, refuses without a server, and never writes the token to its log.
+- The server reads its port from the config, answers a credential paired before or after it
+  started, logs the version, the address and whose files it answers for, refuses without a server,
+  and never writes a credential to its log.
+- `server setup` and `restart` count the server as up when it answers a request without a
+  credential the way mnemo does — a 401 with mnemo's realm — and something else on the port that
+  answers 200, or a 401 from another realm, is not taken for it.
 - A pairing code round-trips, carries exactly the three fields the spec gives with the port as a
   number, and survives the whitespace a terminal adds. Every way of being wrong is its own sentence
-  and a usage status: not a code, cut short, not JSON, no machine, no token, a port that is not one.
-- A token is 32 bytes from the operating system, base64url without padding, and never the same twice.
-- `connect` saves nothing until the server has answered: a wrong token leaves the config as it was,
-  and it stops at once rather than waiting out the timeout — a refusal that waiting cannot fix is
-  checked for promptness, because without that check the test passed and merely took seventeen
-  seconds.
+  and a usage status, and none of them repeats the code: not a code, cut short, not JSON, no
+  machine, no invitation, a port that is not one, and a code from another version, which names it.
+- A secret is 32 bytes from the operating system, base64url without padding, and never the same
+  twice.
+- `connect --pair` reads the code from stdin and saves nothing until the server has answered: a
+  code the server never issued leaves no config file on a machine that had none — writing the
+  connection and taking it back out once left an empty one — and it stops at once rather than
+  waiting out the timeout — a refusal that waiting cannot fix is checked for promptness, because
+  without that check the test passed and merely took seventeen seconds. With a real code it pairs,
+  saves the credential and not the invitation, and `mnemo config` prints neither. The same code
+  again is refused as used and leaves the working connection alone: the file byte for byte, and
+  `peers` still answered through the tunnel. A new code replaces the credential, says so, and the
+  tunnel is the new connection's. After `server revoke`, reconnecting says what to run where, to the
+  person: `Run mnemo server invite on vps`, never "tell the user".
+- A pairing whose ssh gives up stops as soon as it does, with what ssh said, and leaves no config
+  file, no keeper and the invitation unspent.
+- A pairing whose answer is cut off after the request went out — a stand-in server that takes it
+  and drops the connection halfway through the body — is sent once, says the code may have been
+  spent and to run `mnemo server invite`, never that it was not used, and leaves no config file.
+- A pairing waits for a mnemo server to answer through the forward before it sends the code: a far
+  end that drops every connection for a moment and then is the real server pairs with the code sent
+  once, and one that answers but not as mnemo never gets the code, and is said as not used.
+- Without `--ssh` the target is the line after the code, CRLF and all. Answering anything but `yes`
+  to replacing a connection to another server leaves the config byte for byte and the code unspent,
+  and says which server is still in use; `yes` pairs and saves the target as typed.
+- `connect --ssh <other>` while a keeper is running for the saved target leaves the keeper
+  forwarding through `<other>` — checked in the keeper's log, not in what `connect` prints, which
+  named the new target while the old keeper carried on.
+- Ctrl-C while `connect` waits on a tunnel that never comes up stops it within seconds, says it
+  was interrupted, that nothing was saved and the code not used.
+- A keeper that ignores the termination signal after a pairing is said as a pairing that happened:
+  the credential saved, the process to end, `mnemo connect` after — never local mode. Stop waits
+  longer than a keeper gives its own ssh, so a slow ssh is not that failure.
+- The connection's refusals printed into a terminal — a credential not accepted, a request not
+  sent — are the person's wording, and are still the refusal they were underneath; the relay's to an
+  agent keep "tell the user to run …". A request sent with no answer is too: it sends the person to
+  `mnemo peers` and names no tool they cannot call.
+- A terminal command whose claim reached the server and lost its answer stops, runs nothing, and
+  still gives the name back.
+- A code given as an argument is refused with a usage status and a sentence that does not repeat
+  it; nothing is saved and the invitation is not spent.
 - The happy path runs against a real server through a real forward: the `ssh` stand-in in `testdata`
   reads the `-L` it was given and listens on it, which is also what proves the keeper passes the
   right one. A script that only slept would prove something was started and nothing about whether
@@ -719,31 +861,70 @@ user's machines are.
 - A machine that runs a server refuses to connect to another. A code for this machine's own label is
   refused, because two machines with one label collide on every address. `connect` with no code and
   nothing saved says where a code comes from.
-- `disconnect` keeps the entry and says which files are in use again; `connect` with no code returns
-  to it. `mnemo config` reports the same mode every other command acts on.
+- `disconnect` keeps the entry and says which files are in use again; `connect` without `--pair`
+  returns to it. `mnemo config` reports the same mode every other command acts on.
 
 ### Config and release
 
 - Resolution order for every setting. Normalisation of the machine label. File mode `0600`.
-- `config set` validates, refuses managed sections, and never prints a token.
+- `config set` validates, refuses managed sections, and `mnemo config` never prints a credential.
+- The config file holds a client's credential, so it is written `0600` in a `0700` directory, with
+  the credential in it.
 - `update` verifies checksums and changes nothing on a mismatch, against a local fake release server.
+- `install.sh`, by `scripts/test-install.sh`, under `sh` and under `dash` when it is there: against
+  a fake release on disk (`MNEMO_BASE_URL=file://…`), a good archive installs and runs, the latest
+  release is what installs by default, an archive that does not match its checksum and one the
+  checksums do not list are refused with nothing written, and an older mnemo earlier on the PATH is
+  named. `install.ps1` has no test: nothing here runs PowerShell.
+- The release itself, by the `snapshot` job of the test workflow: `goreleaser release --snapshot`
+  with the release's configuration, then every archive under the name `internal/selfupdate` asks
+  for, each listed in `checksums.txt`, and `install.sh` installing the real Linux archive, whose
+  `mnemo version` names the snapshot's version.
+- A binary built by `go install …@vX.Y.Z`, without the release's `-ldflags`, says `X.Y.Z`; a
+  build from a working copy says `dev`, even checked out at a tag.
 
 ## Negative controls
 
 - **Every control is a patch** in `testdata/mutations/<name>.patch`, with a header naming the tests
   that must fail.
+- **A control counts only when its tests pass without it.** Before a patch goes in, its `Must fail`
+  command runs on the unpatched copy, and a failure there is `BASELINE FAILS`, a bad control:
+  otherwise a test that is broken already, or that leans on the machine, counts as a control that
+  works. Each distinct command runs once per sweep, and only for the patches being checked, so a
+  run on a few patches stays as cheap as those patches. Both runs get `-count=1`: a mutation the
+  test binary does not link — code reached only through the mnemo binary a test builds for itself —
+  leaves that binary identical, and go test answered the mutated run with the baseline's cached
+  pass, so six good controls came back `DID NOT FAIL`.
 - **A control counts only when the test ran.** A non-zero exit is not enough: a mutation that stops
   the package compiling, and a `Must fail` naming a test that does not exist, both exit non-zero
   while the test binary never ran, and eleven controls were passing that way. The sweep rejects
-  `[build failed]` and `no tests to run` instead of asking for `--- FAIL`, because a mutation is
-  allowed to make a test crash rather than fail — one of them removes the cycle check and the
-  program recurses until it dies, which is exactly what it claims. A mutation therefore has to
-  compile, which sometimes means one line that keeps a variable or an import used without restoring
-  what was removed.
-- **`go run ./internal/testutil/mutate`** copies the repository to a temporary directory. For each
-  patch it checks that the patch applies, so a patch whose anchor moved fails instead of silently
-  doing nothing. It then runs the named tests and requires them to fail.
-- **CI runs the controls** before every release, and on any change to a package they cover.
+  `[build failed]`, `[setup failed]` and `no tests to run`, and asks for the `FAIL <package>
+  <time>` line a test binary prints when it ran and did not pass, instead of asking for `--- FAIL`,
+  because a mutation is allowed to make a test crash rather than fail — one of them removes the
+  cycle check and the program recurses until it dies, which is exactly what it claims, and a crash
+  prints that line too. A mutation therefore has to compile, which sometimes means one line that
+  keeps a variable or an import used without restoring what was removed.
+- **The header is two lines.** Line 1 is `Breaks: <what>`, line 2 is `Must fail: go test <package>
+  -run '<tests>'`. The runner never evaluates line 2: it splits it into words, takes a word wrapped
+  whole in single quotes as one argument, and accepts only `./` packages and the flags a control
+  needs (`-run`, `-count`, `-v`, `-short`, `-race`, `-timeout`). Anything else is a bad header, not
+  a command to run.
+- **`scripts/mutate.sh`** copies the repository — tracked files and untracked ones that are not
+  ignored, so uncommitted work is tested as it stands — to a temporary directory, and never touches
+  the working tree. For each patch it checks that the patch applies, so a patch whose anchor moved
+  fails instead of silently doing nothing. It then runs the named tests there and requires them to
+  have run and not passed, and takes the patch back out with `git apply -R` of that same patch.
+  `scripts/mutate.sh <patch>…` runs only those; `-j N` runs N at a time, each on its own copy.
+  `scripts/mutate.sh --reverse` is the reverse check below. Either exits non-zero on any bad
+  control and ends with the count.
+- **Stopping a sweep stops everything it started.** Each worker runs in a process group of its
+  own, and an interrupt, a `TERM` or a CI cancel kills the groups — the `go test` each was running
+  and its test binary — before the temporary directory goes, along with go's own scratch files,
+  which are kept inside it. Killing only the workers' shells once left their tests running, writing
+  into a directory that had just been deleted.
+- **CI runs the controls** before every release, and on every push and pull request — which covers
+  any change to a package they cover, without a path filter that would drift from the patches. It
+  runs four at a time (`-j 4`).
 - **A patch is only ever generated from a clean tree.** A diff taken while other work is in the
   files carries that work too, so the patch stops applying the moment the work is committed — and a
   patch that does not apply is a control that tests nothing.
@@ -752,8 +933,8 @@ user's machines are.
   That has cost real work: a fix landed in a commit that carried only its spec, and once a mutation
   itself was committed and broke the save reminder for every session.
 - **Every patch is checked in reverse before a release**: a patch that applies backwards means the
-  defect it describes is in the code. It is one pass over the whole set and it is the only thing
-  that catches a mutation that was committed by accident.
+  defect it describes is in the code. It is one pass over the whole set, `scripts/mutate.sh
+  --reverse`, and it is the only thing that catches a mutation that was committed by accident.
 
 The minimum set. Each control names the behaviour it breaks.
 
@@ -761,6 +942,8 @@ The minimum set. Each control names the behaviour it breaks.
 
 - Let a package import one the table forbids, let the check allow every import, and let it skip a
   package it does not know: the dependency tests fail.
+- Name a package that does not exist in a spec: the documented-paths test fails. Take a path inside
+  a URL for one of this repository's: the path-matching test fails.
 - Never take the file lock: the two tests that run a second process fail.
 - Report a wait that ran out of time as a context error: the contention test fails.
 - Parse memories by text search of the slug, count truncation in bytes, cut a string by bytes while
@@ -772,6 +955,8 @@ The minimum set. Each control names the behaviour it breaks.
 - Put the line as written in the excerpt: the test that the finding never repeats a secret fails.
 - Leave the commit out of the acknowledgement: it survives a new commit, and its test fails.
 - Always scan from the empty tree: an old leak blocks new pushes, and its test fails.
+- Ignore the version Go records for `go install …@vX.Y.Z`, and take it for a working copy checked
+  out at a tag as well: the version test fails either way.
 
 **Deliberately absent.** Removing the in-process gate breaks nothing on Linux or macOS, where the
 file lock already excludes a second descriptor. It is what keeps a process out of its own lock on
@@ -793,11 +978,24 @@ an internal fault reported as advice the agent could act on. It would need an er
 store that is neither a refusal nor reachable from a handler's arguments, and constructing one
 means putting the store in a state it cannot be in.
 
-**Also deliberately absent.** The constant-time token comparison has no control. Replacing it with
-an ordinary `!=` still refuses every wrong token, so every test still passes: what changes is only
-how long the refusal takes, and a timing measurement on a shared machine is a test that fails for
-the weather. What the tests do pin is the shape — both tokens hashed, the hashes compared with
-`subtle.ConstantTimeCompare` — and that a refusal never carries the token back.
+**Also deliberately absent.** The constant-time comparison of credentials and invitations has no
+control. Replacing it with an ordinary `!=`, or stopping the loop at the first match, still refuses
+every wrong one, so every test still passes: what changes is only how long the refusal takes, and a
+timing measurement on a shared machine is a test that fails for the weather. What the tests do pin
+is that a refusal never carries a credential back, and that nothing secret is stored.
+
+**Also deliberately absent.** A relay stops its heartbeat, and waits for one already on its way,
+before it releases its name: in the other order a heartbeat in flight would claim the name again
+for a lease nobody renews. There is no test. Reaching it means a heartbeat in flight at the
+instant the chat closes, and heartbeats are fifteen seconds apart; a test would either wait that
+long or need a hook in production code whose only purpose is the test. The reason is in a comment
+beside the four lines instead.
+
+**What the pairing race control taught.** Two machines presenting one invitation at once had no
+test, on the grounds that removing the lock leaves a read-modify-write two goroutines rarely
+interleave. They interleave every time once they start together and the clock — read between the
+read and the write — is slow: each pairing has its own `Access`, so only the file lock stands
+between them, and without it all eight read the invitation as unused.
 
 **Also deliberately absent.** The order of the two steps a wait begins with — sampling the log's
 size, then reading — has no test. Sampling after the read would mean a message appended in between
@@ -878,11 +1076,15 @@ the control fails.
 - Print a refusal into a terminal with the tool names left in it: the test that a terminal names
   commands fails.
 - Answer a tool call with no machine header, keep a session on the MCP endpoint, or start a server
-  with no token at all: each fails the test that covers it. The last one is why every command a test
+  with no server configured at all: each fails the test that covers it. The last one is why every command a test
   runs has a time limit — without one it does not fail, it hangs, and takes the suite with it.
 - Accept any api number, turn a refused name into a failure, let the relay clear the error flag on
   the server's answer, save a connection before the server has answered, or wait out a refusal that
   waiting cannot fix: each fails the test that covers it.
+- Write the config before the pairing and put it back after a refusal, wait out an ssh that has
+  already exited, print the connection's refusals into a terminal in the agent's words, have
+  `connect` print them so, or give the relay the person's words: each fails the `connect`, ssh,
+  terminal-wording or revoked-machine test that covers it.
 - Take a `yes` as the store's path, show nothing of what would go, hide where a retired store went,
   or say `--purge` moves the store aside: each fails the `store remove` test that covers it. The
   first of those was written before the test could tell the difference — the refusal for a store
@@ -902,12 +1104,49 @@ the control fails.
   retrigger the hook fails.
 - Read everything after `--` as mnemo's own: the `run` test fails on the one thing the dash is for.
 - Blame another agent for a call whose chat went away: the cancelled-wait test fails.
+- Let a connected chat use its own files, a connected terminal command its own mailbox, a connected
+  watcher or hook look at its own mailbox, or a connected `run` ask its own mailbox who holds a
+  name: each fails the connected-mode test that covers it. Keep a connected terminal command's name
+  after it finishes: the two-machine conversation test fails.
+- Open a chat, or run a command, without bringing a tunnel that is down back up: the on-demand test
+  fails on the half that covers it.
+- Let a chat use a name the server says another instance holds, or let the relay forward to a
+  server on another api: each fails the test that covers it. (Describing a holder reached through a
+  server as being on another machine had a control too; the occupant no longer carries how it
+  reaches the mailbox, so there is nothing left to describe it with.)
+- Say a request that left whole and lost its answer was never sent, through the client or through
+  the relay; say a look that lost its answer may have taken effect; print a lost answer into a
+  terminal in the agent's words; keep a name whose claim lost its answer; release another machine's
+  name with this machine's credential; or pair without the lock: each fails the test that covers
+  it.
+- Accept an expired invitation, accept a used one a second time, store an invitation and a
+  credential as they are, keep a revoked credential working, forget no invitation, keep a replaced
+  credential working, take any label as it is given, count used codes as pending, or make every
+  secret the same: each fails the access test that covers it.
+- Take the machine from the header rather than the credential, let in a credential the server never
+  issued or revoked, pair a client on another api, or read the head from somewhere that is not the
+  store: each fails the HTTP test that covers it.
+- Let the relay call a revoked credential a dropped connection: the revoked-machine test fails.
+- Take a pairing code as an argument, print the credential in `mnemo config`, repeat a code in its
+  refusal, call a code from another version not a code at all, leave a running keeper forwarding
+  the old connection when pairing again or when reconnecting through another target, send a
+  refused pairing again for fifteen seconds, send a pairing whose answer was lost again, send the code before a mnemo server answers through
+  the forward, replace a
+  connection to another server without a yes, take the SSH target from somewhere other than the
+  line after the code, wait out the fifteen seconds after Ctrl-C, hide a pairing behind a keeper
+  that would not stop, give Stop no longer than the keeper gives its ssh, count the
+  save reminder against this machine's own store while connected, or ask the server for the post and
+  the head one after the other: each fails the test that covers it.
+- Revoke nothing when asked to revoke a machine, or run the server's commands on a machine with no
+  server: each fails the server-commands test that covers it.
+- Drop a remote's credential when the config is written: the private-file test fails.
+- Take anything that answers on the port for a mnemo server, or wait for a 200 that a request with
+  no credential never gets: each fails the setup health test that covers it.
 
 **Waiting for the packages they test.**
 
 - Do not persist the address cursor: the restart test fails.
 - Ignore the group floor: the late-address group test fails.
-- Accept any token: the 401 test fails.
 - Ignore `X-Mnemo-Machine`: the header identity tests fail.
 - Never expire leases: the remote holder test fails.
 - Expire local holders by time: the idle local holder test fails.

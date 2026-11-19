@@ -1,0 +1,15 @@
+Breaks: A pairing whose ssh has already exited waits out the whole fifteen seconds for a forward that nothing will start again, before saying what ssh said.
+Must fail: go test ./internal/cli -run '^TestAPairingWhoseSSHFailsStopsAtOnceAndChangesNothing$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -316,7 +316,7 @@
+ 	})
+ 	deadline := time.Now().Add(readyWait)
+ 	var last error
+-	for time.Now().Before(deadline) && !through.gone() {
++	for time.Now().Before(deadline) {
+ 		if err := service.Answers(cmd.Context(), trying.Connection.Address()); err != nil {
+ 			if !pause(cmd.Context()) {
+ 				return remote.Paired{}, fmt.Errorf("interrupted before the pairing code reached %s, so "+

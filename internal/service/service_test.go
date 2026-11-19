@@ -527,34 +527,37 @@ func TestTheClaimedPlatformIsWhatDecides(t *testing.T) {
 // health, against a real loopback server: no systemd and no network, but the
 // request, the header and the status are the real ones.
 
-func healthServer(t *testing.T, token string) int {
+// healthServer answers the way the handler given says. mnemo itself answers a
+// request without a credential with a 401 and its own realm.
+func healthServer(t *testing.T, answer http.HandlerFunc) int {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listening: %v", err)
 	}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/health" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="mnemo"`)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		w.Write([]byte(`{"version":"0.5.0","api":1,"machine":"vps"}`))
-	})}
+	server := &http.Server{Handler: answer}
 	go server.Serve(listener)
 	t.Cleanup(func() { server.Close() })
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func TestItWaitsForTheServerToAnswerWithTheToken(t *testing.T) {
-	manager, _ := linuxManager(t)
-	port := healthServer(t, "the-token")
+// asMnemo is what a mnemo server answers a request that carries no credential.
+func asMnemo(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/v1/health" || r.Header.Get("Authorization") != "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.Header().Set("WWW-Authenticate", `Bearer realm="mnemo"`)
+	w.WriteHeader(http.StatusUnauthorized)
+}
 
-	result := manager.WaitHealthy(port, "the-token", HealthTimeout)
+// A new server has no credential to be asked with, so it is up when it refuses
+// a request without one the way mnemo does.
+func TestItWaitsForTheServerToAnswerAsMnemo(t *testing.T) {
+	manager, _ := linuxManager(t)
+	port := healthServer(t, asMnemo)
+
+	result := manager.WaitHealthy(port, HealthTimeout)
 	if result.Outcome != Running {
 		t.Errorf("the outcome is %q: %s", result.Outcome, result)
 	}
@@ -563,20 +566,28 @@ func TestItWaitsForTheServerToAnswerWithTheToken(t *testing.T) {
 	}
 }
 
-func TestAServerThatRejectsTheTokenIsReportedAtOnce(t *testing.T) {
+// Something that answers, but not as mnemo, is not taken for the server: a
+// 200 to a request with no credential, or a 401 from some other realm.
+func TestSomethingElseOnThePortIsNotTakenForTheServer(t *testing.T) {
 	manager, _ := linuxManager(t)
-	port := healthServer(t, "another-token")
-
-	started := time.Now()
-	result := manager.WaitHealthy(port, "the-token", HealthTimeout)
-	if result.Outcome != Refused || !strings.Contains(result.Detail, "rejected the token") {
-		t.Fatalf("the outcome is %q: %s", result.Outcome, result)
-	}
-	if !strings.Contains(result.Advice, "mnemo server restart") {
-		t.Errorf("the refusal does not say what to do:\n%s", result.Advice)
-	}
-	if time.Since(started) > 2*time.Second {
-		t.Errorf("it waited %s for an answer that will not change", time.Since(started))
+	for what, answer := range map[string]http.HandlerFunc{
+		"anything at all": func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"version":"0.5.0","api":1,"machine":"vps"}`))
+		},
+		"another realm": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="router"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		},
+	} {
+		port := healthServer(t, answer)
+		result := manager.WaitHealthy(port, 300*time.Millisecond)
+		if result.Outcome != Refused {
+			t.Errorf("%s was taken for a mnemo server: %s", what, result)
+			continue
+		}
+		if !strings.Contains(result.Advice, "not how mnemo answers") {
+			t.Errorf("%s: the advice does not say what was wrong:\n%s", what, result.Advice)
+		}
 	}
 }
 
@@ -590,7 +601,7 @@ func TestWhenNothingAnswersItSaysWhereToReadWhy(t *testing.T) {
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
 
-	result := linux.WaitHealthy(port, "the-token", 10*time.Millisecond)
+	result := linux.WaitHealthy(port, 10*time.Millisecond)
 	if result.Outcome != Refused {
 		t.Fatalf("the outcome is %q: %s", result.Outcome, result)
 	}
@@ -599,7 +610,7 @@ func TestWhenNothingAnswersItSaysWhereToReadWhy(t *testing.T) {
 	}
 
 	mac, _ := macManager(t)
-	result = mac.WaitHealthy(port, "the-token", 10*time.Millisecond)
+	result = mac.WaitHealthy(port, 10*time.Millisecond)
 	if !strings.Contains(result.Advice, filepath.Join(mac.Logs, "server.log")) {
 		t.Errorf("on macOS it must point at the daemon's log file:\n%s", result.Advice)
 	}

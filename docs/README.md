@@ -14,8 +14,8 @@ disagrees with the code is a bug in one of the two.
 | [specs/card.md](specs/card.md) | The resume card: what it shows and how it is laid out |
 | [specs/sync.md](specs/sync.md) | Pull, conflicts, push, secret scan |
 | [specs/mailbox.md](specs/mailbox.md) | Addresses, holders, messages, delivery, retention, files |
-| [specs/mcp.md](specs/mcp.md) | Instructions, every tool with its texts, prompts, rule texts |
-| [specs/remote.md](specs/remote.md) | Server service, HTTP interface, pairing code, tunnel, relay |
+| [specs/mcp.md](specs/mcp.md) | Instructions, every tool with its texts, rule texts |
+| [specs/remote.md](specs/remote.md) | Server service, HTTP interface, invitations and credentials, tunnel, relay |
 | [specs/integrations.md](specs/integrations.md) | `mcp add`, `run`, the Claude Code plugin, `watch`, the save reminder |
 | [specs/release.md](specs/release.md) | Versions, build, install, update, uninstall, migration |
 | [specs/testing.md](specs/testing.md) | Test rules, harness, behaviours to cover, negative controls |
@@ -55,7 +55,8 @@ explained where it appears.
 11. **Limits:** a message body is at most 256 KiB, and an agent offline for 90 days with nothing
     unread leaves the peers list.
 12. **A mailbox left by an earlier install is moved aside**, and the mailbox starts empty.
-13. **Hidden commands:** `tunnel` and `hook suggest-save` exist but are not listed in help.
+13. **Hidden commands:** `serve`, `watch`, `tunnel` and `hook suggest-save` exist but are not listed
+    in help.
 14. **Each tool's MCP entry sets `MNEMO_TOOL`.** Only `MNEMO_AGENT` comes from `mnemo run`.
 15. **Tool configs:** Codex's file is edited as text between marker comments, and opencode's with a
     JSON setter that keeps formatting.
@@ -102,9 +103,12 @@ explained where it appears.
     the name the client gave in the handshake is used in the identity line, and never written onto
     an address: a name a client chose for itself must not be able to make `@claude` reach a chat
     that is not Claude Code.
-31. **A refusal printed into a terminal names commands, not tools.** The mailbox writes one message
-    for both surfaces; the four tool names that have a command are translated on the way out, and
-    `mnemo_list_projects`, which has none, becomes `ls <store>/projects`.
+31. **A refusal printed into a terminal names commands, not tools, and speaks to the person.** The
+    mailbox writes one message for both surfaces; the four tool names that have a command are
+    translated on the way out, and `mnemo_list_projects`, which has none, becomes
+    `ls <store>/projects`. The connection's own refusals — a credential not accepted, a request not
+    sent — are written for the agent the relay hands them to ("tell the user to run …"); the client
+    builds the person's wording beside each, and a terminal prints that one ("run …").
 32. **A read is bounded like every other answer.** At 20 messages or 128 KiB, always at least one,
     saying how many are left, and marking read only what it handed over.
 33. **The reader is bounded by what a line can be, not by what a body may hold.** A body is at most
@@ -116,3 +120,15 @@ explained where it appears.
     was reused looks alive and its name cannot be claimed until that process ends. Telling the two
     apart needs a process start time, and reading one differs on every system; the cost is one name
     on one machine, and the way out is another name.
+36. **Every client machine has its own credential, and a pairing code is a one-time invitation.**
+    `mnemo server setup` and `mnemo server invite` print a code that works once, for an hour; the
+    machine that uses it trades it for a credential bound to its label, and the server keeps only
+    hashes of both. A lost machine is one `mnemo server revoke`, there is no shared token to rotate,
+    and a request that names another machine than its credential's is refused. The code is read
+    from stdin, never from an argument, so it is in no shell history and no process listing. Details
+    in [specs/remote.md](specs/remote.md#invitations-and-credentials).
+37. **mnemo registers no MCP prompts.** Claude Code is the only one of the three tools that
+    surfaces them, and there the plugin's skills already carry the same steps and rule texts;
+    Codex and opencode would get nothing from them. The rules reach every tool through the
+    instructions, the tool descriptions, the answers that deliver post and `mnemo_guide`. Details
+    in [specs/mcp.md](specs/mcp.md#no-prompts).

@@ -1,0 +1,16 @@
+Breaks: A relayed tool call that reached the server and lost its answer is told "Nothing was done, here or there", so the agent repeats something that may already have happened.
+Must fail: go test ./internal/remote -run '^TestARelayedCallThatLeftAndLostItsAnswerMayHaveTakenEffect$' -count=1
+
+diff --git a/internal/remote/relay.go b/internal/remote/relay.go
+--- a/internal/remote/relay.go
++++ b/internal/remote/relay.go
+@@ -262,7 +262,8 @@
+ 	cloned, failed := watched(cloned, h.client.Connection.Machine)
+ 	response, err := http.DefaultTransport.RoundTrip(cloned)
+ 	if err != nil {
+-		return nil, failed(err)
++		_ = failed
++		return nil, &NotSent{Machine: h.client.Connection.Machine, Reason: reason(err)}
+ 	}
+ 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+ 		// Read here, because the SDK would only say the status: the person

@@ -1,0 +1,15 @@
+Breaks: The server believes the machine a request names rather than the one its credential was issued to, so one laptop's credential reads and claims another laptop's post.
+Must fail: go test ./internal/httpapi -run '^TestTheMachineComesFromTheCredential$' -count=1
+
+diff --git a/internal/httpapi/httpapi.go b/internal/httpapi/httpapi.go
+--- a/internal/httpapi/httpapi.go
++++ b/internal/httpapi/httpapi.go
+@@ -139,7 +139,7 @@
+ 			unauthorised(w, unknownCredential)
+ 			return
+ 		}
+-		if claimed := strings.TrimSpace(r.Header.Get("X-Mnemo-Machine")); claimed != "" && claimed != machine {
++		if claimed := strings.TrimSpace(r.Header.Get("X-Mnemo-Machine")); false && claimed != machine {
+ 			fail(w, http.StatusForbidden, notThisMachine(machine, claimed))
+ 			return
+ 		}

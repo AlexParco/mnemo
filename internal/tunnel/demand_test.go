@@ -199,11 +199,11 @@ func TestReachStopsAtOnceWhenTheServerAnswersWithAnError(t *testing.T) {
 	if !errors.As(err, &answered) || answered.Status != http.StatusUnauthorized {
 		t.Fatalf("Reach: %v, want the server's own answer", err)
 	}
-	if !strings.Contains(err.Error(), "mnemo connect") {
+	if !strings.Contains(err.Error(), "mnemo connect --pair") || !strings.Contains(err.Error(), "mnemo server invite") {
 		t.Errorf("the refusal does not say what to do: %s", err)
 	}
 	if *count != 1 {
-		t.Errorf("it asked %d times, want once: restarting the tunnel cannot fix a token", *count)
+		t.Errorf("it asked %d times, want once: restarting the tunnel cannot fix a credential", *count)
 	}
 	// Nothing is restarted, because the tunnel is plainly up: something answered
 	// on the forwarded port.

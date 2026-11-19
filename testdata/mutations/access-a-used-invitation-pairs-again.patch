@@ -1,0 +1,15 @@
+Breaks: An invitation pairs as many machines as present it, so one code seen once lets in every machine of whoever saw it.
+Must fail: go test ./internal/access -run '^TestAnInvitationPairsOneMachineOnce$' -count=1
+
+diff --git a/internal/access/access.go b/internal/access/access.go
+--- a/internal/access/access.go
++++ b/internal/access/access.go
+@@ -205,7 +205,7 @@
+ 				"day ago. Run mnemo server invite on the server for a new one."}
+ 		}
+ 		invited := &f.Invitations[found]
+-		if !invited.Used.IsZero() {
++		if false && !invited.Used.IsZero() {
+ 			return &Refusal{BadInvitation, fmt.Sprintf("that pairing code was already used, by %s at %s. A code pairs "+
+ 				"one machine once: run mnemo server invite on the server for a new one.",
+ 				invited.UsedBy, invited.Used.Local().Format("2006-01-02 15:04"))}

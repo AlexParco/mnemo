@@ -1,0 +1,15 @@
+Breaks: `mnemo server clients` counts used codes as still waiting to be used, so the person cannot tell whether a code that got out has been spent.
+Must fail: go test ./internal/access -run '^TestClientsSaysWhoIsPairedAndWhatIsPending$' -count=1
+
+diff --git a/internal/access/access.go b/internal/access/access.go
+--- a/internal/access/access.go
++++ b/internal/access/access.go
+@@ -268,7 +268,7 @@
+ 	var pending Pending
+ 	now := a.now()
+ 	for _, invited := range f.Invitations {
+-		if invited.Used.IsZero() && now.Before(invited.Expires) {
++		if now.Before(invited.Expires) {
+ 			pending.Count++
+ 			if invited.Expires.After(pending.Until) {
+ 				pending.Until = invited.Expires

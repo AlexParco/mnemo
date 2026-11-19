@@ -2,12 +2,11 @@ Breaks: rewriting the config file keeps only the fields of a remote that this ve
 Must fail: go test ./internal/config -run '^TestARewriteKeepsFieldsInsideARemote$'
 
 diff --git a/internal/config/file.go b/internal/config/file.go
-index 7736819..9a7722b 100644
 --- a/internal/config/file.go
 +++ b/internal/config/file.go
-@@ -195,7 +195,7 @@ func (f *File) Save() error {
+@@ -205,7 +205,7 @@
+ 	put(out, "mailbox.dir", f.Mailbox.Dir != "", f.Mailbox.Dir)
  	put(out, "server.port", f.Server.Port != 0, f.Server.Port)
- 	put(out, "server.token", f.Server.Token != "", f.Server.Token)
  	if len(f.Remotes) > 0 {
 -		out["remotes"] = f.remoteTables()
 +		out["remotes"] = f.Remotes

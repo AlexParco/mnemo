@@ -1,0 +1,15 @@
+Breaks: The save reminder on a connected machine reads this machine's own store, so a save made through the server never resets its count, and a store left from before connecting decides whether it nudges at all.
+Must fail: go test ./internal/cli -run '^TestASaveThroughTheServerResetsTheHooksCount$' -count=1
+
+diff --git a/internal/cli/hook.go b/internal/cli/hook.go
+--- a/internal/cli/hook.go
++++ b/internal/cli/hook.go
+@@ -265,7 +265,7 @@
+ 			waiting = answer.Messages
+ 		}
+ 	}()
+-	head, _ := client.Head(ctx)
++	head := store.Head(resolved.Paths.Store)
+ 	<-looked
+ 	return head, waiting
+ }

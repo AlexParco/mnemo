@@ -1,0 +1,15 @@
+Breaks: The watcher on a connected machine looks in that machine's own mailbox, where nothing ever arrives, so an idle chat is never woken by post waiting for it on the server.
+Must fail: go test ./internal/cli -run '^TestWatchOnAConnectedMachineAnnouncesTheServersPost$' -count=1
+
+diff --git a/internal/cli/watch.go b/internal/cli/watch.go
+--- a/internal/cli/watch.go
++++ b/internal/cli/watch.go
+@@ -121,7 +121,7 @@
+ // failure, at most once every ten seconds: a watcher outlives a dropped link,
+ // and it is often the first thing on the machine to notice one.
+ func peekerFor(ctx context.Context, resolved config.Settings, address string) func(after int) (int, []mailbox.Message, error) {
+-	if resolved.Mode() != config.Connected {
++	if true || resolved.Mode() != config.Connected {
+ 		box := mailboxFor(resolved)
+ 		return func(after int) (int, []mailbox.Message, error) { return box.Peek(address, after) }
+ 	}

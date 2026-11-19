@@ -67,7 +67,7 @@ func watch(ctx context.Context, resolved config.Settings, tool string, out, errO
 		return nil
 	}
 	address := resolved.Agent + "@" + resolved.Machine
-	box := mailboxFor(resolved)
+	peek := peekerFor(ctx, resolved, address)
 
 	// The tool is accepted because the plugin passes it and the flag is part of
 	// that contract. Locally it is not needed: a group message is matched against
@@ -81,7 +81,7 @@ func watch(ctx context.Context, resolved config.Settings, tool string, out, errO
 	defer ticker.Stop()
 
 	for {
-		top, waiting, err := box.Peek(address, announced)
+		top, waiting, err := peek(announced)
 		switch {
 		case err != nil:
 			// Reported once per distinct error, not every two seconds for as
@@ -110,6 +110,32 @@ func watch(ctx context.Context, resolved config.Settings, tool string, out, errO
 			return nil
 		case <-ticker.C:
 		}
+	}
+}
+
+// peekerFor is where a watcher looks: this machine's mailbox, or the server's
+// unread endpoint when connected — never the local files of a connected machine,
+// whose mailbox nobody is writing to.
+//
+// Connected, the tunnel is brought up on the first look and again after a
+// failure, at most once every ten seconds: a watcher outlives a dropped link,
+// and it is often the first thing on the machine to notice one.
+func peekerFor(ctx context.Context, resolved config.Settings, address string) func(after int) (int, []mailbox.Message, error) {
+	if resolved.Mode() != config.Connected {
+		box := mailboxFor(resolved)
+		return func(after int) (int, []mailbox.Message, error) { return box.Peek(address, after) }
+	}
+	// The watcher is not a caller of the mailbox: it records nobody and claims
+	// nothing, so it gives no name, and the server's peek is asked by address.
+	server := connectedLink(resolved, terminalCaller(resolved.Machine, ""))
+	server.wakeAndWait(ctx)
+	return func(after int) (int, []mailbox.Message, error) {
+		waiting, err := server.client.Unread(ctx, address, after)
+		if err != nil {
+			server.wakeAndWait(ctx)
+			return 0, nil, err
+		}
+		return waiting.LastSeq, waiting.Messages, nil
 	}
 }
 

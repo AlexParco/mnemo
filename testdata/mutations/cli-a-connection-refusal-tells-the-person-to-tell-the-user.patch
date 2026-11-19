@@ -1,0 +1,15 @@
+Breaks: A credential not accepted, or a request not sent, is printed into a terminal in the words written for an agent: the person is told to "tell the user to run" what they are the one to run.
+Must fail: go test ./internal/cli -run '^TestAConnectionRefusalIsSaidToThePerson$' -count=1
+
+diff --git a/internal/cli/mailbox.go b/internal/cli/mailbox.go
+--- a/internal/cli/mailbox.go
++++ b/internal/cli/mailbox.go
+@@ -166,7 +166,7 @@
+ 	if err == nil {
+ 		return nil
+ 	}
+-	if spoken := toPerson(err); spoken != nil {
++	if spoken := toPerson(err); spoken != nil && false {
+ 		return spoken
+ 	}
+ 	said := commandsFor(err.Error())

@@ -29,6 +29,8 @@ type Paths struct {
 	Tunnel   string
 	Logs     string
 	Reminder string
+	// Access is a server's invitations and its clients' credentials.
+	Access string
 }
 
 // env reads a variable, treating a blank value as unset. A variable exported
@@ -144,6 +146,7 @@ func (f *File) Where() Paths {
 		Tunnel:   under(state, "tunnel"),
 		Logs:     under(state, "logs"),
 		Reminder: under(state, "suggest-save"),
+		Access:   under(state, "server"),
 	}
 	if dir := env("MNEMO_DIR"); dir != "" {
 		paths.Store = absolute(dir)

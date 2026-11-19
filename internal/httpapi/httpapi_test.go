@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,9 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/AlexParco/mnemo/internal/access"
 	"github.com/AlexParco/mnemo/internal/build"
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/lock"
@@ -20,24 +23,66 @@ import (
 	"github.com/AlexParco/mnemo/internal/store"
 )
 
-const token = "a-token-nobody-else-has"
+// credentials is each running test server's credential for laptop1, the client
+// every request in these tests comes from.
+var credentials sync.Map
 
-// served is a running server and the address it answers on. Everything here
-// goes through a real HTTP request, because what is being tested is the
-// interface another machine sees and not the functions behind it.
-func served(t *testing.T) (*httptest.Server, *mailbox.Mailbox) {
-	t.Helper()
-	home := t.TempDir()
-	settings := config.Settings{
+// credentialOf is the credential laptop1 was given by a running server.
+func credentialOf(running *httptest.Server) string {
+	credential, _ := credentials.Load(running.URL)
+	return credential.(string)
+}
+
+// settingsIn is a server's settings, with every path in home.
+func settingsIn(home string) config.Settings {
+	return config.Settings{
 		Machine: "vps",
-		Server:  config.Hosted{Port: 7433, Token: token},
+		Server:  config.Hosted{Port: 7433},
 		Paths: config.Paths{
 			Store:   filepath.Join(home, "store"),
 			State:   home,
 			Locks:   filepath.Join(home, "locks"),
 			Mailbox: filepath.Join(home, "mailbox"),
+			Access:  filepath.Join(home, "server"),
 		},
 	}
+}
+
+// accessOf is the server's own record of who may use it, as the commands on the
+// server reach it.
+func accessOf(settings config.Settings) *access.Access {
+	return access.New(settings.Paths.Access, access.Options{Locks: settings.Paths.Locks})
+}
+
+// pairedAs pairs a machine with the server the way `mnemo connect` does, minus
+// the request: an invitation, traded for a credential.
+func pairedAs(t *testing.T, settings config.Settings, machine string) string {
+	t.Helper()
+	keeper := accessOf(settings)
+	secret, _, err := keeper.Invite(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := keeper.Pair(context.Background(), secret, machine, settings.Machine)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return done.Credential
+}
+
+// served is a running server and the address it answers on. Everything here
+// goes through a real HTTP request, because what is being tested is the
+// interface another machine sees and not the functions behind it.
+func served(t *testing.T) (*httptest.Server, *mailbox.Mailbox) {
+	running, box, _ := servedWith(t)
+	return running, box
+}
+
+// servedWith is served, and the settings it runs with.
+func servedWith(t *testing.T) (*httptest.Server, *mailbox.Mailbox, config.Settings) {
+	t.Helper()
+	home := t.TempDir()
+	settings := settingsIn(home)
 	for _, sub := range []string{filepath.Join("store", "projects", "shop"),
 		filepath.Join("store", "memories"), filepath.Join("store", "shared")} {
 		if err := os.MkdirAll(filepath.Join(home, sub), 0o755); err != nil {
@@ -65,7 +110,8 @@ func served(t *testing.T) (*httptest.Server, *mailbox.Mailbox) {
 	}
 	running := httptest.NewServer(server.Handler())
 	t.Cleanup(running.Close)
-	return running, box
+	credentials.Store(running.URL, pairedAs(t, settings, "laptop1"))
+	return running, box, settings
 }
 
 func write(t *testing.T, path, body string) {
@@ -78,7 +124,8 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
-// ask makes a request with the token, and the caller headers when there are any.
+// ask makes a request with laptop1's credential, and the caller headers when
+// there are any.
 func ask(t *testing.T, running *httptest.Server, method, path, body string,
 	headers map[string]string) (*http.Response, string) {
 	t.Helper()
@@ -90,7 +137,7 @@ func ask(t *testing.T, running *httptest.Server, method, path, body string,
 	if err != nil {
 		t.Fatal(err)
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Authorization", "Bearer "+credentialOf(running))
 	for name, value := range headers {
 		request.Header.Set(name, value)
 	}
@@ -115,9 +162,11 @@ func decoded(t *testing.T, said string) map[string]any {
 	return out
 }
 
-// Nothing is answered without the token, and nothing it protects is touched.
+// Nothing is answered without a credential the server issued, and nothing it
+// protects is touched.
 func TestWithoutTheTokenNothingIsAnswered(t *testing.T) {
 	running, _ := served(t)
+	token := credentialOf(running)
 
 	for _, header := range []string{"", "Bearer", "Bearer ", "Basic abc", "Bearer wrong-token",
 		"Bearer " + token + "x"} {
@@ -146,10 +195,16 @@ func TestWithoutTheTokenNothingIsAnswered(t *testing.T) {
 		if !strings.Contains(string(said), `"error"`) {
 			t.Errorf("Authorization %q got body %q", header, said)
 		}
-		// Nothing of the server's own is in it: not the token, not a length,
-		// not the machine's name.
-		if strings.Contains(string(said), token) {
-			t.Errorf("the refusal carries the token: %q", said)
+		// Nothing of the server's own is in it: not the credential, not a
+		// length, not the machine's name.
+		if strings.Contains(string(said), token) || strings.Contains(string(said), "vps") {
+			t.Errorf("the refusal carries something of the server's: %q", said)
+		}
+		// And it says what to do, on which machine.
+		for _, want := range []string{"mnemo server invite", "mnemo connect --pair"} {
+			if !strings.Contains(string(said), want) {
+				t.Errorf("Authorization %q got a refusal that does not say %q: %s", header, want, said)
+			}
 		}
 	}
 
@@ -235,7 +290,7 @@ func TestAHeartbeatClaimsANameAndSaysTheLease(t *testing.T) {
 	// And the name really is held, as the mailbox sees it.
 	if occupant, live, err := box.Occupied(t.Context(), "chat-a@laptop1"); err != nil {
 		t.Fatal(err)
-	} else if !live || occupant.Via != "remote" {
+	} else if !live || occupant.Tool != "claude" {
 		t.Errorf("the mailbox says live=%v occupant=%+v", live, occupant)
 	}
 }
@@ -264,6 +319,29 @@ func TestAReleaseGivesBackWhateverThatInstanceHeld(t *testing.T) {
 		`{"instance":"9999999999999999"}`, nil)
 	if response.StatusCode != http.StatusNoContent {
 		t.Errorf("releasing nothing got %d: %s", response.StatusCode, said)
+	}
+}
+
+// A release gives back only a name on the machine the credential was issued to.
+// An instance is not a secret — it is in every request that machine makes — so
+// one laptop's credential must not free another laptop's name with it.
+func TestAReleaseGivesBackOnlyTheCredentialsOwnMachinesName(t *testing.T) {
+	running, box := served(t)
+	elsewhere := mailbox.Caller{Name: "chat-a", Machine: "laptop2", Tool: "claude",
+		Instance: "2222222222222222", Via: "remote"}
+	if _, err := box.Claim(t.Context(), elsewhere); err != nil {
+		t.Fatal(err)
+	}
+
+	response, said := ask(t, running, http.MethodPost, "/v1/mailbox/release",
+		`{"instance":"2222222222222222"}`, nil)
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("%d: %s", response.StatusCode, said)
+	}
+	if occupant, live, err := box.Occupied(t.Context(), "chat-a@laptop2"); err != nil {
+		t.Fatal(err)
+	} else if !live || occupant.Instance != elsewhere.Instance {
+		t.Errorf("laptop1's credential released laptop2's name: live=%v occupant=%+v", live, occupant)
 	}
 }
 
@@ -335,7 +413,7 @@ func TestUnreadIsAPeekAndNothingMore(t *testing.T) {
 	}
 
 	// An empty result is an empty list, never null: a client iterates it.
-	_, said = ask(t, running, http.MethodGet, "/v1/mailbox/unread?address=nobody@elsewhere", "", nil)
+	_, said = ask(t, running, http.MethodGet, "/v1/mailbox/unread?address=nobody@laptop1", "", nil)
 	if !strings.Contains(said, `"messages":[]`) {
 		t.Errorf("an empty answer reads %q", said)
 	}
@@ -422,9 +500,7 @@ func TestAWrongPathAndAWrongMethodAreSaidInTheSameShape(t *testing.T) {
 // A machine with no server has nothing to serve, and half a server is not one.
 func TestWithoutAServerThereIsNothingToStart(t *testing.T) {
 	for what, hosted := range map[string]config.Hosted{
-		"nothing":       {},
-		"a port alone":  {Port: 7433},
-		"a token alone": {Token: token},
+		"nothing": {},
 	} {
 		if _, err := New(Options{Settings: config.Settings{Server: hosted}}); err == nil {
 			t.Errorf("%s was accepted as a server", what)
@@ -438,7 +514,7 @@ func TestWithoutAServerThereIsNothingToStart(t *testing.T) {
 // is that the port cannot be reached without first getting onto the machine.
 func TestItListensOnLoopbackOnly(t *testing.T) {
 	server, err := New(Options{Settings: config.Settings{
-		Machine: "vps", Server: config.Hosted{Port: 7433, Token: token},
+		Machine: "vps", Server: config.Hosted{Port: 7433},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -460,10 +536,11 @@ func TestABodyOverTheLimitIsRefused(t *testing.T) {
 	}
 }
 
-// Nothing in the server's own answers carries the token, which is the one secret
-// that has to travel.
+// Nothing in the server's own answers carries the credential, which is the one
+// secret that has to travel.
 func TestNoAnswerCarriesTheToken(t *testing.T) {
 	running, _ := served(t)
+	token := credentialOf(running)
 	for _, path := range []string{"/v1/health", "/v1/mailbox/holder?address=a@b", "/v1/nothing"} {
 		_, said := ask(t, running, http.MethodGet, path, "", nil)
 		if strings.Contains(said, token) {
@@ -476,9 +553,9 @@ func TestNoAnswerCarriesTheToken(t *testing.T) {
 // hashes compared in constant time, so neither the length nor the content of the
 // real one leaks.
 func TestARejectionDoesNotDependOnHowWrongTheTokenIs(t *testing.T) {
-	server, err := New(Options{Settings: config.Settings{
-		Machine: "vps", Server: config.Hosted{Port: 7433, Token: token},
-	}})
+	settings := settingsIn(t.TempDir())
+	token := pairedAs(t, settings, "laptop1")
+	server, err := New(Options{Settings: settings})
 	if err != nil {
 		t.Fatal(err)
 	}

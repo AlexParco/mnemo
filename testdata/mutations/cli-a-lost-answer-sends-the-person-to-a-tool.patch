@@ -1,0 +1,15 @@
+Breaks: A request whose answer was lost is printed into a terminal in the agent's words, which send the person to mnemo_status, a tool nobody at a terminal can call.
+Must fail: go test ./internal/cli -run '^TestANoAnswerIsSaidToThePerson$' -count=1
+
+diff --git a/internal/cli/mailbox.go b/internal/cli/mailbox.go
+--- a/internal/cli/mailbox.go
++++ b/internal/cli/mailbox.go
+@@ -190,8 +190,6 @@
+ 		return &toldPerson{said: refusal.ToPerson(), err: err}
+ 	case *remote.NotSent:
+ 		return &toldPerson{said: refusal.ToPerson(), err: err}
+-	case *remote.NoAnswer:
+-		return &toldPerson{said: refusal.ToPerson(), err: err}
+ 	}
+ 	return nil
+ }

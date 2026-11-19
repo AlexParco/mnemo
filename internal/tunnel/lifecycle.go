@@ -108,8 +108,8 @@ func (k *Keeper) Stop(ctx context.Context) error {
 		return nil
 	}
 	// Named with its process id, because that is what somebody needs to end it by
-	// hand. The tunnel being up is harmless from here on: the config says this
-	// machine is local, so nothing will use it.
-	return fmt.Errorf("the tunnel keeper (process %d) did not stop within %s. mnemo is in local mode anyway; "+
-		"end that process by hand if the tunnel is still up", pid, StopWait)
+	// hand. What that means for the machine is the caller's to say: `disconnect`
+	// has already written local mode, a pairing has just written a connection.
+	return fmt.Errorf("the tunnel keeper (process %d) did not stop within %s; end that process by hand",
+		pid, StopWait)
 }

@@ -1,0 +1,15 @@
+Breaks: The store's head is read from somewhere that is not the store, so a connected machine's save reminder never sees a save.
+Must fail: go test ./internal/httpapi -run '^TestTheStoreHeadIsTheServersOwn$' -count=1
+
+diff --git a/internal/httpapi/httpapi.go b/internal/httpapi/httpapi.go
+--- a/internal/httpapi/httpapi.go
++++ b/internal/httpapi/httpapi.go
+@@ -402,7 +402,7 @@
+ // machine: the store its chats save to is this one, so a save made through here
+ // is the one that has to reset its count.
+ func (s *Server) head(w http.ResponseWriter, _ *http.Request) {
+-	send(w, http.StatusOK, map[string]string{"head": store.Head(s.opts.Settings.Paths.Store)})
++	send(w, http.StatusOK, map[string]string{"head": store.Head(s.opts.Settings.Paths.State)})
+ }
+ 
+ // pair trades an invitation for a credential bound to the caller's machine.

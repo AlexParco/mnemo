@@ -22,7 +22,7 @@ func configCommand() *cobra.Command {
 		Short: "Show every setting, its value and where it came from",
 		Long: "Values come from a flag first, then the environment, then the config file, then the default, and " +
 			"every line says which. The settings that can be set are: " + strings.Join(config.Settable(), ", ") +
-			". A token is shown as `set`, never as itself.",
+			". A credential is never shown.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			file, err := config.Load()
@@ -74,11 +74,11 @@ func showConfig(out io.Writer, file *config.File, resolved config.Settings) erro
 		{"store.autopush", fmt.Sprintf("%t", resolved.Autopush), origin(resolved.Source("autopush"))},
 		{"mailbox.dir", resolved.Paths.Mailbox, origin(resolved.Source("mailbox"))},
 	}
-	// The token is never printed. A config listing ends up in terminals,
-	// transcripts and screenshots.
-	if file.Server.Token != "" || file.Server.Port != 0 {
+	// No credential is ever printed, and none is in [server] to print: a config
+	// listing ends up in terminals, transcripts and screenshots. A remote is
+	// shown only as the mode line below, never as its fields.
+	if file.Server.Port != 0 {
 		rows = append(rows, [3]string{"server.port", fmt.Sprintf("%d", file.Server.Port), "config file"})
-		rows = append(rows, [3]string{"server.token", config.Mask(file.Server.Token), "config file"})
 	}
 	// Exactly one mode line, always: its absence used to be the only way to tell
 	// a local machine from a connected one. Read from the resolved settings and

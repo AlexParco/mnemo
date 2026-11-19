@@ -66,7 +66,7 @@ func (m *Manager) installLinux() (Result, error) {
 	}
 
 	// Mode 0644: the unit is read by the user's own systemd and carries no
-	// secret. The token stays in the config file, at 0600.
+	// secret. The credentials are hashes under <state>/server/, at 0600.
 	if err := writeFile(m.UnitPath(), m.Unit(), 0o644); err != nil {
 		return result, err
 	}

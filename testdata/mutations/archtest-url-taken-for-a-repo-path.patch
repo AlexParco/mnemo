@@ -1,0 +1,16 @@
+Breaks: a path inside a URL, such as platform.claude.com/docs/en/…, is taken for this repository's docs/ and reported missing.
+Must fail: go test ./internal/archtest -run '^TestMissingPaths$'
+
+diff --git a/internal/archtest/docs_test.go b/internal/archtest/docs_test.go
+index 841a457..b6494ac 100644
+--- a/internal/archtest/docs_test.go
++++ b/internal/archtest/docs_test.go
+@@ -19,7 +19,7 @@ import (
+ // repoPath matches a path that starts at one of the repository's top-level
+ // directories. It must not follow a letter, a dot or a slash, so a URL such as
+ // platform.claude.com/docs/en/… is not taken for this repository's docs/.
+-var repoPath = regexp.MustCompile(`(^|[^A-Za-z0-9_./-])((?:cmd|internal|scripts|docs|testdata|templates|plugin|\.github)/[A-Za-z0-9_./-]*)`)
++var repoPath = regexp.MustCompile(`(^|[^A-Za-z0-9_-])((?:cmd|internal|scripts|docs|testdata|templates|plugin|\.github)/[A-Za-z0-9_./-]*)`)
+ 
+ // notOurs are documents that name other people's repositories on purpose.
+ var notOurs = map[string]bool{

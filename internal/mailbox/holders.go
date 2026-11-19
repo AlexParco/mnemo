@@ -3,6 +3,7 @@ package mailbox
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -46,10 +47,7 @@ func (m *Mailbox) Claim(ctx context.Context, caller Caller) (Held, error) {
 			existing.Holder != nil && existing.Holder.Instance != caller.Instance {
 			// Named, with the tool and the time: "already taken" is not enough
 			// for somebody deciding whether to close a chat or rename this one.
-			return refuse("%s is already open in %s. Close that chat, or pick another name.",
-				address, Occupant{
-					Tool: existing.Tool, Via: existing.Holder.Via, Since: existing.Holder.Since,
-				}.Describe())
+			return taken(address, Occupant{Tool: existing.Tool, Since: existing.Holder.Since})
 		}
 		entry := state.see(address, caller.Tool, highest(messages), now)
 
@@ -107,9 +105,6 @@ func (m *Mailbox) Release(ctx context.Context, caller Caller) error {
 // is of no use to somebody deciding what to close.
 type Occupant struct {
 	Tool string
-	// Via is "local" or "remote", which is why a holder can be on another
-	// machine and still hold a name here.
-	Via string
 	// Instance is which process holds it, so that "is this still me" has an
 	// answer. It is never shown to anybody: it is 16 random characters.
 	Instance string
@@ -117,16 +112,20 @@ type Occupant struct {
 }
 
 // Describe is the occupant in the words a refusal uses.
+//
+// It never says where the holder runs, because the reader already knows: an
+// address is name@machine, only an instance on that machine claims it, and only
+// somebody on that machine asking for the same address is ever refused. That is
+// true when the mailbox is on a server too. Saying "on another machine" for a
+// holder that reached the server from afar was true of the server and false for
+// the person reading it, who was sent to look for a window that was on their
+// own screen.
 func (o Occupant) Describe() string {
 	tool := o.Tool
 	if tool == "" {
 		tool = "another chat"
 	}
-	where := ""
-	if o.Via == "remote" {
-		where = " on another machine"
-	}
-	return fmt.Sprintf("%s%s since %s", tool, where, o.Since.Local().Format("15:04"))
+	return fmt.Sprintf("%s since %s", tool, o.Since.Local().Format("15:04"))
 }
 
 // Occupied says who holds an address and whether they are alive, without
@@ -147,24 +146,51 @@ func (m *Mailbox) Occupied(ctx context.Context, address string) (Occupant, bool,
 		if !known || entry.Holder == nil || !m.holderAlive(entry.Holder, m.now()) {
 			return nil
 		}
-		occupant = Occupant{
-			Tool: entry.Tool, Via: entry.Holder.Via,
-			Instance: entry.Holder.Instance, Since: entry.Holder.Since,
-		}
+		occupant = Occupant{Tool: entry.Tool, Instance: entry.Holder.Instance, Since: entry.Holder.Since}
 		live = true
 		return nil
 	})
 	return occupant, live, err
 }
 
-// ReleaseInstance gives back whatever name an instance holds, which is at most
-// one.
+// taken is the refusal for a name another live instance holds: the one sentence
+// a claim, a server answering for another machine and `mnemo run` all say.
+func taken(address string, holder Occupant) error {
+	return refuse("%s is already open in %s. Close that chat, or pick another name.",
+		address, holder.Describe())
+}
+
+// HeldByAnother is the refusal a caller gets when another live instance holds
+// its address, and nil when nobody does or the caller is the holder.
+//
+// It claims nothing. A server answers every request from another machine on
+// its own, and the claim that counts was the heartbeat; what a request has to
+// be told is whether that claim is still somebody else's, so a chat on another
+// machine whose name was refused can neither send nor read under it, and is
+// told why in its identity line.
+func (m *Mailbox) HeldByAnother(ctx context.Context, caller Caller) error {
+	address := caller.Address()
+	if address == "" {
+		return nil
+	}
+	holder, live, err := m.Occupied(ctx, address)
+	if err != nil || !live || holder.Instance == caller.Instance {
+		return err
+	}
+	return taken(address, holder)
+}
+
+// ReleaseInstance gives back whatever name an instance holds on a machine, which
+// is at most one.
 //
 // Release takes a caller because a chat knows its own name. A server releasing
 // on behalf of a client that has gone knows only the instance — that is all the
-// client sends — so the address is found rather than given.
-func (m *Mailbox) ReleaseInstance(ctx context.Context, instance string) error {
-	if instance == "" {
+// client sends — so the address is found rather than given. The machine is the
+// one the request's credential was issued to, and only an address on it is
+// released: a machine gives back its own names, never another's, whatever
+// instance it says.
+func (m *Mailbox) ReleaseInstance(ctx context.Context, machine, instance string) error {
+	if instance == "" || machine == "" {
 		return nil
 	}
 	return m.hold(ctx, func() error {
@@ -172,8 +198,9 @@ func (m *Mailbox) ReleaseInstance(ctx context.Context, instance string) error {
 		if err != nil {
 			return err
 		}
-		for _, entry := range state.Addresses {
-			if entry.Holder != nil && entry.Holder.Instance == instance {
+		for address, entry := range state.Addresses {
+			if entry.Holder != nil && entry.Holder.Instance == instance &&
+				strings.HasSuffix(address, "@"+machine) {
 				entry.Holder = nil
 				return m.saveState(state)
 			}

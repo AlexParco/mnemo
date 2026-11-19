@@ -1,0 +1,16 @@
+Breaks: a spec names a package that is not in the repository, so the reader is sent to something that is not there.
+Must fail: go test ./internal/archtest -run '^TestDocumentedPathsExist$'
+
+diff --git a/docs/specs/testing.md b/docs/specs/testing.md
+index 42aadea..f138e2e 100644
+--- a/docs/specs/testing.md
++++ b/docs/specs/testing.md
+@@ -36,7 +36,7 @@ these tests require of them, and this document is the list of those behaviours.
+ 
+ ## Harness
+ 
+-There is no shared harness package: each package keeps the few helpers its tests need, next to them,
++There is no shared harness package (it was `internal/testutil`): each package keeps the few helpers its tests need, next to them,
+ so a helper never imports what the dependency table forbids the package itself (see
+ [architecture.md](../architecture.md)). What they provide:
+ 

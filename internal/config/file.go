@@ -63,14 +63,16 @@ type Mailbox struct {
 	Dir string `toml:"dir"`
 }
 
-// Server is written by `mnemo server setup`, on the machine that hosts.
+// Server is written by `mnemo server setup`, on the machine that hosts. It is
+// only where the server listens: who may reach it is decided by the
+// credentials under <state>/server/, never by anything in this file.
 type Server struct {
-	Port  int    `toml:"port"`
-	Token string `toml:"token"`
+	Port int `toml:"port"`
 }
 
 // Remote is written by `mnemo connect`, on a machine that uses someone else's
-// server. It is a list so a second one can be added without a migration.
+// server. It is a list so a second one can be added without a migration. Its
+// token is this machine's own credential, issued by the server when it paired.
 type Remote struct {
 	Machine    string `toml:"machine"`
 	SSH        string `toml:"ssh"`
@@ -86,7 +88,7 @@ var known = []string{
 	"machine", "lang",
 	"store.dir", "store.remote", "store.autopush",
 	"mailbox.dir",
-	"server.port", "server.token",
+	"server.port",
 	"remotes",
 }
 
@@ -180,7 +182,7 @@ func walk(table map[string]any, prefix string, out *[]string) {
 
 // Save writes the file back: the known settings, plus whatever else was in it.
 //
-// The file can hold the server's token, so it is created 0600 in a 0700
+// The file can hold this machine's credential, so it is created 0600 in a 0700
 // directory, and it is replaced by a rename so a reader never sees half of it.
 func (f *File) Save() error {
 	if f.path == "" {
@@ -202,7 +204,6 @@ func (f *File) Save() error {
 	put(out, "store.autopush", f.Store.Autopush || f.Has("store.autopush") || f.touched["store.autopush"], f.Store.Autopush)
 	put(out, "mailbox.dir", f.Mailbox.Dir != "", f.Mailbox.Dir)
 	put(out, "server.port", f.Server.Port != 0, f.Server.Port)
-	put(out, "server.token", f.Server.Token != "", f.Server.Token)
 	if len(f.Remotes) > 0 {
 		out["remotes"] = f.remoteTables()
 	} else {
@@ -400,13 +401,4 @@ func (f *File) Unset(key string) error {
 // autopush really removes it rather than writing false back.
 func (f *File) forget(key string) {
 	f.undefined = append(f.undefined, key)
-}
-
-// Mask is what a token looks like when printed. The value never appears: a
-// config listing goes into terminals, transcripts and screenshots.
-func Mask(value string) string {
-	if value == "" {
-		return ""
-	}
-	return "set"
 }

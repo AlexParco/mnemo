@@ -1,0 +1,15 @@
+Breaks: A terminal command on a connected machine does not bring the tunnel up when it is down, so after a reboot mnemo peers, send, reply, read and run fail until somebody runs mnemo connect by hand.
+Must fail: go test ./internal/cli -run '^TestOpeningAChatOrRunningACommandBringsTheTunnelUp$' -count=1
+
+diff --git a/internal/cli/connected.go b/internal/cli/connected.go
+--- a/internal/cli/connected.go
++++ b/internal/cli/connected.go
+@@ -71,7 +71,7 @@
+ // Every caller is a command a person typed, so a refusal comes back in the
+ // person's words.
+ func (l *link) reach(ctx context.Context) error {
+-	if err := l.keeper.Reach(ctx); err != nil {
++	if err := error(nil); err != nil {
+ 		return err
+ 	}
+ 	_, err := l.client.Reachable(ctx)

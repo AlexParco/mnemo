@@ -1,0 +1,15 @@
+Breaks: A look that lost its answer is said to have perhaps taken effect, so a health check that timed out reads as a call that may have happened, and nothing tries it again.
+Must fail: go test ./internal/remote -run '^TestARequestThatLeftAndLostItsAnswerMayHaveTakenEffect$' -count=1
+
+diff --git a/internal/remote/client.go b/internal/remote/client.go
+--- a/internal/remote/client.go
++++ b/internal/remote/client.go
+@@ -410,7 +410,7 @@
+ 	}
+ 	request = request.WithContext(httptrace.WithClientTrace(request.Context(), trace))
+ 	return request, func(err error) error {
+-		if wrote.Load() && request.Method != http.MethodGet {
++		if wrote.Load() {
+ 			return &NoAnswer{Machine: machine, Reason: reason(err)}
+ 		}
+ 		return &NotSent{Machine: machine, Reason: reason(err)}

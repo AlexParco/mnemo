@@ -1,9 +1,11 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -11,9 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/AlexParco/mnemo/internal/access"
 	"github.com/AlexParco/mnemo/internal/build"
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/httpapi"
@@ -23,7 +28,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const serverToken = "the-servers-own-token"
+// credentials is laptop1's credential for each running test server. A stand-in
+// server that is not mnemo has none, and is sent a made-up one.
+var credentials sync.Map
+
+// keepers is each running test server's own record of who may use it, which is
+// what `mnemo server revoke` changes.
+var keepers sync.Map
+
+func credentialFor(running *httptest.Server) string {
+	if credential, ok := credentials.Load(running.URL); ok {
+		return credential.(string)
+	}
+	return "a-credential-for-a-server-that-is-not-mnemo"
+}
 
 // pair is a real server and a client pointed at it.
 //
@@ -32,15 +50,24 @@ const serverToken = "the-servers-own-token"
 // against each other's imitations agree about the imitation.
 func pair(t *testing.T, name string) (*httptest.Server, *Client, *mailbox.Mailbox) {
 	t.Helper()
+	return pairBehind(t, name, nil)
+}
+
+// pairBehind is pair with the server's handler wrapped, for a test that needs
+// the connection to fail in a particular way part of the way through.
+func pairBehind(t *testing.T, name string, wrap func(http.Handler) http.Handler) (*httptest.Server, *Client,
+	*mailbox.Mailbox) {
+	t.Helper()
 	home := t.TempDir()
 	settings := config.Settings{
 		Machine: "vps",
-		Server:  config.Hosted{Port: 7433, Token: serverToken},
+		Server:  config.Hosted{Port: 7433},
 		Paths: config.Paths{
 			Store:   filepath.Join(home, "store"),
 			State:   home,
 			Locks:   filepath.Join(home, "locks"),
 			Mailbox: filepath.Join(home, "mailbox"),
+			Access:  filepath.Join(home, "server"),
 		},
 	}
 	for _, sub := range []string{filepath.Join("store", "projects", "shop"),
@@ -65,8 +92,27 @@ func pair(t *testing.T, name string) (*httptest.Server, *Client, *mailbox.Mailbo
 	if err != nil {
 		t.Fatal(err)
 	}
-	running := httptest.NewServer(api.Handler())
+	handler := api.Handler()
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+	running := httptest.NewServer(handler)
 	t.Cleanup(running.Close)
+
+	// laptop1 pairs the way connect does, minus the tunnel.
+	keeper := access.New(settings.Paths.Access, access.Options{Locks: settings.Paths.Locks})
+	invitation, _, err := keeper.Invite(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	unpaired := clientFor(t, running, name)
+	unpaired.Connection.Token = ""
+	done, err := unpaired.Pair(t.Context(), invitation)
+	if err != nil {
+		t.Fatalf("pairing laptop1: %v", err)
+	}
+	credentials.Store(running.URL, done.Credential)
+	keepers.Store(running.URL, keeper)
 
 	return running, clientFor(t, running, name), box
 }
@@ -88,7 +134,7 @@ func clientFor(t *testing.T, running *httptest.Server, name string) *Client {
 	}
 	return New(config.Connection{
 		Machine: "vps", SSH: "me@vps", ServerPort: 7433, LocalPort: port,
-		Token: serverToken, Connected: true,
+		Token: credentialFor(running), Connected: true,
 	}, caller)
 }
 
@@ -165,7 +211,7 @@ func TestAHeartbeatHoldsTheNameAndAReleaseGivesItBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !live || occupant.Via != "remote" || occupant.Tool != "claude" {
+	if !live || occupant.Tool != "claude" {
 		t.Errorf("the server holds %+v live=%v", occupant, live)
 	}
 
@@ -207,9 +253,11 @@ func TestTheClientAsksWhoHoldsANameAndWhatIsWaiting(t *testing.T) {
 	if !holder.Held || holder.Tool != "claude" {
 		t.Errorf("the holder is %+v", holder)
 	}
-	// The same sentence a person reads when the name is held on this machine:
-	// one wording for one fact.
-	if said := holder.Describe(); !strings.Contains(said, "claude on another machine since") {
+	// The same sentence a person reads when the name is held in a local
+	// mailbox: one wording for one fact. The address is the asker's own
+	// machine's, so the chat holding it is there too, and it is not described
+	// as somewhere else.
+	if said := holder.Describe(); !strings.Contains(said, "claude since") || strings.Contains(said, "another machine") {
 		t.Errorf("it describes the holder as %q", said)
 	}
 	if free, err := client.Holding(t.Context(), "nobody@laptop1"); err != nil {
@@ -370,6 +418,81 @@ func TestACallThatCannotReachTheServerSaysWhetherItWasSent(t *testing.T) {
 	}
 }
 
+// cut reads a request whole and then drops the connection without a word: the
+// request reached the server, and whether it was carried out is not known.
+func cut(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.Copy(io.Discard, r.Body)
+	connection, _, err := w.(http.Hijacker).Hijack()
+	if err != nil {
+		panic(err)
+	}
+	connection.Close()
+}
+
+// A request that left whole and lost its answer, to a cut connection or to the
+// time running out, may have been carried out, and is said to be: the caller
+// that took it for one never sent would do it again. A look is the exception —
+// it changes nothing, so nothing was done either way.
+func TestARequestThatLeftAndLostItsAnswerMayHaveTakenEffect(t *testing.T) {
+	dropping := httptest.NewServer(http.HandlerFunc(cut))
+	defer dropping.Close()
+	client := clientFor(t, dropping, "chat-a")
+
+	_, err := client.Heartbeat(t.Context())
+	var noAnswer *NoAnswer
+	if !errors.As(err, &noAnswer) {
+		t.Fatalf("a heartbeat whose connection was cut after it was sent gave %T: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "may or may not have taken effect") {
+		t.Errorf("it reads: %v", err)
+	}
+
+	var notSent *NotSent
+	if _, err := client.Holding(t.Context(), "chat-a@laptop1"); !errors.As(err, &notSent) {
+		t.Errorf("a look whose connection was cut gave %T: %v", err, err)
+	}
+
+	waiting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer waiting.Close()
+	slow := clientFor(t, waiting, "chat-a")
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := slow.Heartbeat(ctx); !errors.As(err, &noAnswer) {
+		t.Errorf("a heartbeat that was sent and never answered gave %T: %v", err, err)
+	}
+}
+
+// The same through the relay: a tool call that reached the server and lost its
+// answer is not told "nothing was done", because it may have been.
+func TestARelayedCallThatLeftAndLostItsAnswerMayHaveTakenEffect(t *testing.T) {
+	_, client, _ := pairBehind(t, "", func(api http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			body, _ := io.ReadAll(r.Body)
+			if strings.Contains(string(body), `"tools/call"`) {
+				r.Body = io.NopCloser(bytes.NewReader(body))
+				cut(w, r)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			api.ServeHTTP(w, r)
+		})
+	})
+	relay := NewRelay(client)
+	defer relay.Close()
+
+	_, err := relay.Call(t.Context(), "mnemo_status", nil)
+	var noAnswer *NoAnswer
+	if !errors.As(err, &noAnswer) {
+		t.Fatalf("a call whose connection was cut after it was sent gave %T: %v", err, err)
+	}
+	if strings.Contains(err.Error(), "Nothing was done") {
+		t.Errorf("it says nothing was done: %v", err)
+	}
+}
+
 // A chat with a name holds it while it is open, and gives it back when stdin
 // closes — and a chat whose name is somebody else's is told, without losing its
 // memory over it.
@@ -390,12 +513,15 @@ func TestTheRelayHoldsTheNameWhileTheChatIsOpen(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- relay.Serve(serving, &mcp.IOTransport{Reader: theirs, Writer: theirs}) }()
 
-	// The claim happens before the handshake is answered, so by the time a tool
-	// could ask, the refusal is known.
-	waitFor(t, func() bool { return relay.Refused() != "" })
-	if said := relay.Refused(); !strings.Contains(said, "already open in codex") {
-		t.Errorf("the chat was told %q", said)
+	// The claim happens before the handshake is answered, so once the chat is
+	// open the refused claim has been made; what the agent is told about it is
+	// the server's to say, in TestANameRefusedOnTheServerCannotBeUsedThroughIt.
+	tool := mcp.NewClient(&mcp.Implementation{Name: "a-coding-tool", Version: "v0"}, nil)
+	session, err := tool.Connect(t.Context(), &mcp.IOTransport{Reader: ours, Writer: ours}, nil)
+	if err != nil {
+		t.Fatalf("opening the chat: %v", err)
 	}
+	session.Close()
 
 	stop()
 	ours.Close()
@@ -412,6 +538,78 @@ func TestTheRelayHoldsTheNameWhileTheChatIsOpen(t *testing.T) {
 		t.Fatal(err)
 	} else if !live || occupant.Tool != "codex" {
 		t.Errorf("after our chat closed the holder is %+v live=%v", occupant, live)
+	}
+}
+
+// A chat whose name was refused on the server is told so in its identity line,
+// and the server refuses its mailbox calls: it may not read the post of the chat
+// that has the name, which would mark it read where that chat never sees it.
+func TestANameRefusedOnTheServerCannotBeUsedThroughIt(t *testing.T) {
+	running, client, box := pair(t, "chat-a")
+
+	other := clientFor(t, running, "chat-a")
+	other.Caller.Instance = "9999999999999999"
+	other.Caller.Tool = "codex"
+	if refusal, err := other.Heartbeat(t.Context()); err != nil || refusal != "" {
+		t.Fatalf("the first claim: refusal=%q err=%v", refusal, err)
+	}
+	sender := mailbox.Caller{Name: "boss", Machine: "vps", Tool: "claude",
+		Instance: "3333333333333333", Via: "local", PID: os.Getpid()}
+	if _, err := box.Claim(t.Context(), sender); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := box.Send(t.Context(), sender, "chat-a@laptop1", "for the chat that has the name", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	relay := NewRelay(client)
+	defer relay.Close()
+	session := connected(t, relay)
+
+	read, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "mailbox_read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !read.IsError || !strings.Contains(textOf(t, read), "chat-a@laptop1 is already open in codex since") {
+		t.Errorf("a chat that was refused its name read under it:\n%s", textOf(t, read))
+	}
+	peers, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "mailbox_peers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := textOf(t, peers); !strings.Contains(said, "warning: chat-a@laptop1 is already open in codex since") {
+		t.Errorf("the identity line does not say the name was lost:\n%s", said)
+	}
+
+	// The message is still there for the chat that holds the name.
+	holder := mailbox.Caller{Name: "chat-a", Machine: "laptop1", Tool: "codex",
+		Instance: "9999999999999999", Via: "remote"}
+	if got, err := box.Read(t.Context(), holder); err != nil || len(got.Messages) != 1 {
+		t.Errorf("the holder's post is %+v, %v", got.Messages, err)
+	}
+}
+
+// The relay asks the api number before it forwards anything: its tool list is
+// its own, and it is the server's only when the numbers agree.
+func TestTheRelayRefusesAServerOnAnotherApi(t *testing.T) {
+	var forwarded atomic.Bool
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/mcp" {
+			forwarded.Store(true)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"version":"9.9.9","api":%d,"machine":"vps"}`, build.API+1)
+	}))
+	defer elsewhere.Close()
+	relay := NewRelay(clientFor(t, elsewhere, ""))
+	defer relay.Close()
+
+	_, err := relay.Call(t.Context(), "mnemo_status", nil)
+	if err == nil || !strings.Contains(err.Error(), "mnemo update") {
+		t.Errorf("a server on another api was given the call: %v", err)
+	}
+	if forwarded.Load() {
+		t.Error("the call was sent to a server on another api")
 	}
 }
 
@@ -445,18 +643,6 @@ func textOf(t *testing.T, result *mcp.CallToolResult) string {
 	return strings.Join(said, "\n")
 }
 
-func waitFor(t *testing.T, done func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if done() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("it never happened")
-}
-
 // freePort is a port nothing is listening on, for the failures that have to be
 // tested: a tunnel that is down looks exactly like this.
 func freePort(t *testing.T) int {
@@ -472,3 +658,40 @@ func freePort(t *testing.T) int {
 
 // asNotSent is errors.As, named for what it asks: did the request never leave.
 func asNotSent(err error, into **NotSent) bool { return errors.As(err, into) }
+
+// A machine whose credential was revoked is told so, by the relay and by the
+// health check alike, with what to run and where — and not that the connection
+// dropped, which would send somebody to look at a tunnel that is fine.
+func TestARevokedMachineIsToldToPairAgain(t *testing.T) {
+	running, client, _ := pair(t, "")
+	relay := NewRelay(client)
+	defer relay.Close()
+	// A session made while the credential still worked: the revoke has to be
+	// noticed on a call, not only when a session opens.
+	if _, err := relay.Call(t.Context(), "mnemo_status", nil); err != nil {
+		t.Fatalf("before the revoke: %v", err)
+	}
+
+	keeper, _ := keepers.Load(running.URL)
+	if revoked, err := keeper.(*access.Access).Revoke(t.Context(), "laptop1"); err != nil || !revoked {
+		t.Fatalf("revoking laptop1: %v %v", revoked, err)
+	}
+
+	_, err := relay.Call(t.Context(), "mnemo_status", nil)
+	var unaccepted *Unaccepted
+	if !errors.As(err, &unaccepted) {
+		t.Fatalf("a call after the revoke came back as %T: %v", err, err)
+	}
+	// Said to the agent, which cannot pair a machine: it is told to tell the user.
+	// The person's wording is the terminal's to choose, never the relay's.
+	for _, want := range []string{"does not accept this machine's credential",
+		"Tell the user to run mnemo server invite on vps", "mnemo connect --pair", "Nothing was done"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the relay's refusal does not say %q: %v", want, err)
+		}
+	}
+
+	if _, err := client.Reachable(t.Context()); !errors.As(err, &unaccepted) {
+		t.Errorf("the health check after the revoke: %v", err)
+	}
+}

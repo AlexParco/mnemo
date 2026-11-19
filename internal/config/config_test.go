@@ -348,7 +348,7 @@ func TestARewriteKeepsWhatItDoesNotUnderstand(t *testing.T) {
 	}
 }
 
-// The file can hold the server's token.
+// The file can hold this machine's credential for its server.
 func TestTheFileIsWrittenPrivatelyAndWithoutLitter(t *testing.T) {
 	isolate(t)
 	dir := filepath.Join(t.TempDir(), "fresh")
@@ -358,7 +358,8 @@ func TestTheFileIsWrittenPrivatelyAndWithoutLitter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	file.Server.Token = "not-a-real-token"
+	file.Remotes = []Remote{{Machine: "vps", SSH: "me@vps", ServerPort: 7433, LocalPort: 7433,
+		Token: "not-a-real-token", Connected: true}}
 	if err := file.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -370,11 +371,11 @@ func TestTheFileIsWrittenPrivatelyAndWithoutLitter(t *testing.T) {
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Errorf("the file is %o, want 600", mode)
 	}
-	// The token is the reason for the mode. A file written 0600 with the token
-	// missing would pass every other assertion here and lose the thing it was
-	// protecting.
+	// The credential is the reason for the mode. A file written 0600 with the
+	// credential missing would pass every other assertion here and lose the
+	// thing it was protecting.
 	if body := read(t, path); !strings.Contains(body, "not-a-real-token") {
-		t.Errorf("the token was not written:\n%s", body)
+		t.Errorf("the credential was not written:\n%s", body)
 	}
 	parent, err := os.Stat(filepath.Dir(path))
 	if err != nil {
@@ -746,16 +747,6 @@ func TestUnsettingBringsTheDefaultBack(t *testing.T) {
 	}
 }
 
-// A config listing goes into terminals, transcripts and screenshots.
-func TestATokenIsNeverItsOwnValue(t *testing.T) {
-	if got := Mask("a-real-looking-token"); got == "a-real-looking-token" || got == "" {
-		t.Errorf("a token masks to %q", got)
-	}
-	if got := Mask(""); got != "" {
-		t.Errorf("nothing masks to %q, want nothing", got)
-	}
-}
-
 // The tool label is written onto an address and into every message's header,
 // and whoever wrote the MCP entry chose it. A value with a newline in it would
 // put a line of its own into what an agent reads as mnemo's.
@@ -794,19 +785,16 @@ func TestTheModeComesFromTheConfig(t *testing.T) {
 
 	// A machine that hosts a server still works on its own files: the server is
 	// how others reach them, not another place to look.
-	hosting := Resolve(&File{Server: Server{Port: 7433, Token: "a-token"}}, Overrides{})
+	hosting := Resolve(&File{Server: Server{Port: 7433}}, Overrides{})
 	if hosting.Mode() != Serving {
 		t.Errorf("a machine with a server is %q", hosting.Mode())
 	}
 	if !hosting.Server.Set() || hosting.Server.Port != 7433 {
 		t.Errorf("the server is %+v", hosting.Server)
 	}
-	// Half a server is not a server: a port with no token cannot answer a
-	// request, and a token with no port has nothing to listen on.
-	for _, half := range []Server{{Port: 7433}, {Token: "a-token"}} {
-		if Resolve(&File{Server: half}, Overrides{}).Mode() != Local {
-			t.Errorf("%+v counts as a server", half)
-		}
+	// A section with no port has nothing to listen on, and is not a server.
+	if Resolve(&File{Server: Server{}}, Overrides{}).Mode() != Local {
+		t.Error("an empty server section counts as a server")
 	}
 
 	saved := Remote{Machine: "vps", SSH: "me@vps", ServerPort: 7433, LocalPort: 7500,

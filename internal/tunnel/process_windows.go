@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 )
 
@@ -11,6 +12,10 @@ import (
 // all. The syscall package does not name it, so it is spelled out here rather
 // than reached for in another module.
 const detachedProcess = 0x00000008
+
+// createNoWindow starts a console program without a console window. The
+// syscall package does not name it either.
+const createNoWindow = 0x08000000
 
 // stillActive is what GetExitCodeProcess reports for a process that has not
 // exited.
@@ -28,11 +33,20 @@ func detach(command *exec.Cmd) {
 	}
 }
 
-// terminate stops a process. There is no signal to ask politely with on Windows,
-// so this ends it; ssh is left to the operating system, which closes the socket
-// when the process it belonged to goes.
+// terminate ends a process and every process it started. There is no signal to
+// ask politely with on Windows, and TerminateProcess ends only the one process:
+// the keeper's ssh.exe would be left holding the forward, to the old connection,
+// with nothing left to stop it. taskkill /T walks the tree; when it cannot run,
+// or cannot end the process, the process itself is still ended.
 func terminate(process *os.Process) error {
 	if process == nil {
+		return nil
+	}
+	tree := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(process.Pid))
+	// The keeper has no console, and a console program started from it would
+	// open a window of its own.
+	tree.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	if tree.Run() == nil {
 		return nil
 	}
 	err := process.Kill()

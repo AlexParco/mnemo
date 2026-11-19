@@ -2,10 +2,9 @@ Breaks: the refusal for a name that is taken reports the tool of the chat being 
 Must fail: go test ./internal/mailbox -run '^TestOneNameOneChat$'
 
 diff --git a/internal/mailbox/holders.go b/internal/mailbox/holders.go
-index 928b43f..d636da4 100644
 --- a/internal/mailbox/holders.go
 +++ b/internal/mailbox/holders.go
-@@ -39,17 +39,11 @@ func (m *Mailbox) Claim(ctx context.Context, caller Caller) (Held, error) {
+@@ -40,16 +40,10 @@
  		m.reap(state, now)
  
  		address := caller.Address()
@@ -16,13 +15,12 @@ index 928b43f..d636da4 100644
 -			existing.Holder != nil && existing.Holder.Instance != caller.Instance {
 -			// Named, with the tool and the time: "already taken" is not enough
 -			// for somebody deciding whether to close a chat or rename this one.
-+		entry := state.see(address, caller.Tool, highest(messages), now)
+-			return taken(address, Occupant{Tool: existing.Tool, Since: existing.Holder.Since})
+-		}
+ 		entry := state.see(address, caller.Tool, highest(messages), now)
 +		if entry.Holder != nil && entry.Holder.Instance != caller.Instance {
- 			return refuse("%s is already open in %s. Close that chat, or pick another name.",
--				address, describe(existing))
-+				address, describe(entry))
- 		}
--		entry := state.see(address, caller.Tool, highest(messages), now)
++			return taken(address, Occupant{Tool: entry.Tool, Since: entry.Holder.Since})
++		}
  
  		holder := &Holder{Instance: caller.Instance, Via: caller.Via, PID: caller.PID, Since: now}
  		if entry.Holder != nil {

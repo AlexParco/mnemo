@@ -9,10 +9,11 @@ import (
 )
 
 // The pairing code is the one thing a person copies between machines, and it
-// carries the token — so every way it can be wrong has to come back as a
-// sentence they can act on rather than as a decoding error.
+// carries an invitation — so every way it can be wrong has to come back as a
+// sentence they can act on rather than as a decoding error, and none of those
+// sentences may repeat it.
 func TestAPairingCodeCarriesTheServerAndRefusesEveryWayOfBeingWrong(t *testing.T) {
-	made := pairing{Machine: "vps", Port: 7433, Token: "a-token-from-the-server"}
+	made := pairing{Machine: "vps", Port: 7433, Invitation: "an-invitation-from-the-server"}
 	code := made.code()
 
 	if !strings.HasPrefix(code, codePrefix) {
@@ -38,6 +39,7 @@ func TestAPairingCodeCarriesTheServerAndRefusesEveryWayOfBeingWrong(t *testing.T
 		t.Errorf("a code with whitespace around it: %+v %v", spaced, err)
 	}
 
+	older := "mnemo1_" + base64.RawURLEncoding.EncodeToString([]byte(`{"machine":"vps","port":7433,"token":"t"}`))
 	for what, given := range map[string]string{
 		"nothing":                 "",
 		"a sentence":              "please connect me",
@@ -45,11 +47,12 @@ func TestAPairingCodeCarriesTheServerAndRefusesEveryWayOfBeingWrong(t *testing.T
 		"a code cut short":        code[:len(code)-8],
 		"a code that is not JSON": codePrefix + base64.RawURLEncoding.EncodeToString([]byte("not json")),
 		"a code with no machine": codePrefix + base64.RawURLEncoding.EncodeToString(
-			[]byte(`{"port":7433,"token":"t"}`)),
-		"a code with no token": codePrefix + base64.RawURLEncoding.EncodeToString(
+			[]byte(`{"port":7433,"invitation":"i"}`)),
+		"a code with no invitation": codePrefix + base64.RawURLEncoding.EncodeToString(
 			[]byte(`{"machine":"vps","port":7433}`)),
 		"a code with a port that is not one": codePrefix + base64.RawURLEncoding.EncodeToString(
-			[]byte(`{"machine":"vps","port":99999,"token":"t"}`)),
+			[]byte(`{"machine":"vps","port":99999,"invitation":"i"}`)),
+		"a code from another version": older,
 	} {
 		carried, err := readCode(given)
 		if err == nil {
@@ -62,37 +65,21 @@ func TestAPairingCodeCarriesTheServerAndRefusesEveryWayOfBeingWrong(t *testing.T
 		if !asUsage(err, &wrong) {
 			t.Errorf("%s came back as %T rather than as something the person can fix", what, err)
 		}
+		if len(given) > 8 && strings.Contains(err.Error(), given) {
+			t.Errorf("the refusal of %s repeats it: %v", what, err)
+		}
 	}
-}
-
-// The token is the whole of what protects a store, so it comes from the
-// operating system and nothing about it is derived from anything.
-func TestATokenIsThirtyTwoRandomBytesAndNeverTheSameTwice(t *testing.T) {
-	seen := map[string]bool{}
-	for i := 0; i < 50; i++ {
-		token, err := newToken()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if seen[token] {
-			t.Fatalf("the same token twice: %s", token)
-		}
-		seen[token] = true
-
-		decoded, err := base64.RawURLEncoding.DecodeString(token)
-		if err != nil {
-			t.Fatalf("a token that is not base64url: %q", token)
-		}
-		if len(decoded) != 32 {
-			t.Errorf("a token of %d bytes", len(decoded))
-		}
+	// A code from another version says so, and says what to do.
+	if _, err := readCode(older); err == nil || !strings.Contains(err.Error(), "another version of mnemo (mnemo1_)") ||
+		!strings.Contains(err.Error(), "mnemo server invite") {
+		t.Errorf("a code from another version: %v", err)
 	}
 }
 
 // A code is read by a different version than the one that wrote it, so the
 // shape is part of the contract rather than an implementation detail.
 func TestTheCodeIsTheShapeTheSpecGives(t *testing.T) {
-	code := pairing{Machine: "vps", Port: 7433, Token: "abc"}.code()
+	code := pairing{Machine: "vps", Port: 7433, Invitation: "abc"}.code()
 	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(code, codePrefix))
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +91,7 @@ func TestTheCodeIsTheShapeTheSpecGives(t *testing.T) {
 	if len(fields) != 3 {
 		t.Errorf("the code carries %v, and the spec gives three fields", fields)
 	}
-	for _, name := range []string{"machine", "port", "token"} {
+	for _, name := range []string{"machine", "port", "invitation"} {
 		if _, there := fields[name]; !there {
 			t.Errorf("the code has no %q: %v", name, fields)
 		}

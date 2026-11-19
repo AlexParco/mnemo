@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -9,8 +10,12 @@ import (
 
 // Installing a service says nothing about whether the server came up. systemctl
 // and launchctl both succeed as soon as they have handed the process to the
-// supervisor, so the only way to know there is a server listening is to ask it —
-// with the token, because that is the only thing it answers.
+// supervisor, so the only way to know there is a server listening is to ask it.
+//
+// It is asked without a credential. A new server has none yet — the first
+// machine pairs after setup — and making one only to be checked with would be a
+// credential nobody holds. What a running mnemo answers a request without one is
+// a 401 with mnemo's own realm, and nothing else answers that way.
 
 // HealthTimeout is how long setup waits for the server to answer.
 const HealthTimeout = 10 * time.Second
@@ -19,53 +24,26 @@ const HealthTimeout = 10 * time.Second
 // the on-demand tunnel check uses.
 const healthInterval = 250 * time.Millisecond
 
-// WaitHealthy waits for the service's health endpoint to answer with the token,
-// and reports what to read when it does not.
+// realm is the challenge a mnemo server sends with every 401.
+const realm = `Bearer realm="mnemo"`
+
+// WaitHealthy waits for the service to answer as mnemo does, and reports what to
+// read when it does not.
 //
-// The port and the token are passed in rather than read here: they belong to the
-// config, which is written before the service is installed, and this package
-// deliberately never holds the token for longer than one request.
-func (m *Manager) WaitHealthy(port int, token string, within time.Duration) Result {
+// The port is passed in rather than read here: it belongs to the config, which
+// is written before the service is installed.
+func (m *Manager) WaitHealthy(port int, within time.Duration) Result {
 	address := "127.0.0.1:" + strconv.Itoa(port)
 	result := Result{Detail: address}
-	request := func() (int, error) {
-		req, err := http.NewRequest(http.MethodGet, "http://"+address+"/v1/health", nil)
-		if err != nil {
-			return 0, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		// One request's timeout, not the whole wait's: a server that accepts the
-		// connection and then stalls must not swallow the time left for the
-		// rest of the attempts.
-		client := &http.Client{Timeout: 2 * time.Second}
-		response, err := client.Do(req)
-		if err != nil {
-			return 0, err
-		}
-		response.Body.Close()
-		return response.StatusCode, nil
-	}
 
 	deadline := time.Now().Add(within)
-	var reason string
+	var reason error
 	for {
-		status, err := request()
-		switch {
-		case err != nil:
-			reason = err.Error()
-		case status == http.StatusOK:
+		// Not mnemo yet is still worth waiting on: a server that is half up
+		// answers oddly for a moment.
+		if reason = Answers(context.Background(), address); reason == nil {
 			result.Outcome = Running
 			return result
-		case status == http.StatusUnauthorized:
-			// Waiting would not help: something is listening on the port and it
-			// does not accept this token, which is what a server left running
-			// with an older one looks like.
-			result.Outcome, result.Detail = Refused, "the server on "+address+" rejected the token"
-			result.Advice = "Either another mnemo server is already running there with a different token, or this " +
-				"one is still using the token it started with.\nRun: mnemo server restart"
-			return result
-		default:
-			reason = "it answered " + strconv.Itoa(status)
 		}
 		if time.Now().After(deadline) {
 			break
@@ -76,8 +54,36 @@ func (m *Manager) WaitHealthy(port int, token string, within time.Duration) Resu
 	result.Outcome = Refused
 	result.Detail = fmt.Sprintf("the server did not answer on %s within %s", address, within)
 	result.Advice = "The service is installed, so this is the server failing to start or failing to listen (" +
-		reason + ").\nRead why with: " + m.logCommand()
+		reason.Error() + ").\nRead why with: " + m.logCommand()
 	return result
+}
+
+// Answers asks an address once, without a credential, whether a mnemo server is
+// what answers there: nil when it is, and the reason when it is not. A GET, so
+// asking changes nothing on whatever answers.
+//
+// `connect` asks it through the forward before it sends a pairing code, because
+// ssh accepts on its end of a forward before it knows the far end is there, and
+// a code sent into that is a code that may or may not have arrived.
+func Answers(ctx context.Context, address string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/v1/health", nil)
+	if err != nil {
+		return err
+	}
+	// One request's timeout, not the whole wait's: a server that accepts the
+	// connection and then stalls must not swallow the time left for the rest
+	// of the attempts.
+	client := &http.Client{Timeout: 2 * time.Second}
+	response, err := client.Do(request)
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized && response.Header.Get("WWW-Authenticate") == realm {
+		return nil
+	}
+	return fmt.Errorf("it answered %d, which is not how mnemo answers a request without a credential",
+		response.StatusCode)
 }
 
 // logCommand is where this platform keeps what the service printed as it failed.

@@ -62,7 +62,9 @@ Every mailbox operation has a caller: an address, a tool and an instance.
   `peers` is the exception: it answers, with an identity line saying there is no name and how to
   get one. It is how an agent finds out which of the two it is, and refusing it would refuse the
   answer to the question.
-- The server trusts the machine and name headers. Anyone with the token is the user.
+- The server takes the machine from the caller's credential, and refuses a request whose machine
+  header names another ([remote.md](remote.md#http-interface)). It trusts the name header: anyone
+  with a machine's credential is the user, on that machine.
 
 ## Holding a name
 
@@ -76,16 +78,23 @@ One address is held by at most one live instance. That is what lets a reply find
   its name cannot be claimed until it ends. Nothing here can tell those two apart; a start time
   would, and reading one is different on every system. What it costs is one name on one machine,
   and the way out is another name.
-- **Remote holders are alive while their lease lasts.** A lease is 45 seconds. Every request from
-  that instance renews it, and the relay sends a heartbeat every 15 seconds. A client that
-  vanishes loses the name at most 45 seconds later.
+- **Remote holders are alive while their lease lasts.** A lease is 45 seconds. A heartbeat renews
+  it: the relay sends one every 15 seconds, and a terminal command on a connected machine sends one
+  when it starts. Other requests do not renew it — a chat that stopped heartbeating has gone, however
+  recently it called a tool. A client that vanishes loses the name at most 45 seconds later.
 - **Claiming** happens when the instance starts. A local `mnemo serve` with a name claims it at
   startup, before answering the handshake. A relay claims with its first heartbeat. A terminal
   command claims before it runs. A chat that never uses the mailbox still holds its name, so
   `mnemo run` cannot open a second chat with it.
   - If the address has no live holder, the caller takes it.
   - If another live instance holds it, the claim is refused. The operation fails with a message
-    naming the holder's tool and when it started.
+    naming the holder's tool and when it started — and not where it runs, because only an instance
+    on the machine the address names claims it, and only somebody on that same machine asking for
+    the same address is refused.
+  - **Through a server, the refusal is kept on every request.** A relay's claim is its heartbeat,
+    which a tool call does not carry, so the server asks again on each request that names an agent,
+    and refuses the mailbox tools of an instance that does not hold its name, as a stdio chat whose
+    claim was refused is refused. See [remote.md](remote.md#post-mcp).
   - **A caller that does not hold the address cannot retag it.** Every operation records that its
     caller was seen, and the tool recorded on an address is what the table reports, what a claim
     refusal names and which group messages reach it. A chat whose claim was refused may still call
@@ -95,7 +104,9 @@ One address is held by at most one live instance. That is what lets a reply find
     opens, and it refuses in the same words with the same facts: the holder's tool and when it
     opened. "Another chat" is of no use to somebody deciding which window to close.
 - **Releasing** happens when the process exits cleanly: the local serve process removes its hold,
-  and the relay sends a release. A crash is covered by the process check or by the lease.
+  and the relay sends a release. A crash is covered by the process check or by the lease. A server
+  releasing for another machine knows only the instance, and gives back only a name on the machine
+  the request's credential was issued to.
 - **Commands from a terminal that send or read** hold their `--name` for as long as the command
   runs, and give it back when they finish, including when they fail. They are refused when a chat
   holds that name: reading its post would mark it read, and that chat would never see it.
@@ -397,7 +408,8 @@ unless the project's rules file authorises that sender. The mailbox never grants
 The rule has to say more than that, because of what the mailbox cannot do:
 
 - **The name on a message is claimed, not verified.** `from` is the sender's own `MNEMO_AGENT`, and
-  over HTTP it is a header the server trusts; anyone with the token is the user. So the name is who
+  over HTTP it is a header the server trusts; anyone with a machine's credential is the user. The
+  machine part of the address is the credential's and is checked; the name part is not. So the name is who
   to answer, not evidence of who asked, and an agent being told to decide whether a *sender* is
   authorised has to know that.
 - **Silence is not permission.** The failure mode of "unless the rules file authorises that sender"

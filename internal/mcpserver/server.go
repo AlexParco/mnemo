@@ -19,10 +19,9 @@ const Name = "mnemo"
 func New(version string, call *Call) *mcp.Server {
 	server := mcp.NewServer(
 		&mcp.Implementation{Name: Name, Version: version},
-		// The instructions are sent on every connection and are the only channel
-		// that reaches a client supporting neither prompts nor resources, which
-		// is why they are kept short and why they are a rule text rather than a
-		// string written here.
+		// The instructions are sent on every connection and are the one channel
+		// that reaches every client, which is why they are kept short and why
+		// they are a rule text rather than a string written here.
 		&mcp.ServerOptions{Instructions: criterion.ServerInstructions},
 	)
 	Register(server, call)

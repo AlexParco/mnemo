@@ -1,0 +1,15 @@
+Breaks: A pairing the server refused — a code it never issued, used or expired — is sent again for fifteen seconds before the same refusal arrives.
+Must fail: go test ./internal/cli -run '^TestConnectPairsThroughTheTunnelAndSavesOnlyThen$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -317,7 +317,7 @@
+ 			return paired, nil
+ 		}
+ 		var notSent *remote.NotSent
+-		if errors.As(err, &notSent) {
++		if errors.As(err, &notSent) || err != nil {
+ 			// Never sent, so stopping here spends nothing.
+ 			if !pause(cmd.Context()) {
+ 				return paired, fmt.Errorf("interrupted before the pairing code reached %s, so nothing was "+

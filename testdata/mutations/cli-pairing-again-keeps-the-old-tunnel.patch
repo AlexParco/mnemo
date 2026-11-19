@@ -1,0 +1,17 @@
+Breaks: Pairing while a tunnel keeper is already running leaves it forwarding the old connection, so every command and chat afterwards asks a port nothing listens on and fails after ten seconds.
+Must fail: go test ./internal/cli -run '^TestConnectPairsThroughTheTunnelAndSavesOnlyThen$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -244,10 +244,6 @@
+ 	// would go on forwarding whatever it was started for. Stopped now that the
+ 	// config says something else, the one started next forwards this connection.
+ 	keeper := tunnel.New(trying.Paths, tunnel.Options{})
+-	if err := keeper.Stop(cmd.Context()); err != nil {
+-		return fmt.Errorf("paired with %s, and its credential is saved, but %w, then run mnemo connect",
+-			carried.Machine, err)
+-	}
+ 	if checked != nil {
+ 		return fmt.Errorf("paired with %s, and its credential is saved, but the server did not answer "+
+ 			"with it afterwards (%w). mnemo connect tries again without a new code", carried.Machine, checked)

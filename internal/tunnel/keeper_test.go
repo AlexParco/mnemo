@@ -540,3 +540,13 @@ func read(t *testing.T, path string) string {
 	}
 	return string(raw)
 }
+
+// Stop waits longer than a keeper gives its own ssh to die. A keeper leaves
+// only once its ssh has, so with the two equal an ssh slow to go reads as a
+// keeper that would not stop — and a pairing that has just saved a connection
+// stops there.
+func TestStopOutwaitsTheKeepersOwnSSH(t *testing.T) {
+	if StopWait <= stopSSH {
+		t.Errorf("Stop waits %s for a keeper that may wait %s on its ssh", StopWait, stopSSH)
+	}
+}

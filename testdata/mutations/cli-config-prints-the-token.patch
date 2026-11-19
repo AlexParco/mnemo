@@ -1,16 +1,15 @@
-Breaks: `mnemo config` prints the server token, putting a credential into terminals, transcripts and screenshots.
-Must fail: go test ./internal/cli -run '^TestConfigSaysWhereEveryValueCameFrom$'
+Breaks: `mnemo config` prints this machine's credential, putting it into terminals, transcripts and screenshots.
+Must fail: go test ./internal/cli -run '^TestConfigSaysWhereEveryValueCameFrom$' -count=1
 
 diff --git a/internal/cli/config.go b/internal/cli/config.go
-index 8a9994d..5fe7d4f 100644
 --- a/internal/cli/config.go
 +++ b/internal/cli/config.go
-@@ -78,7 +78,7 @@ func showConfig(out io.Writer, file *config.File, resolved config.Settings) erro
- 	// transcripts and screenshots.
- 	if file.Server.Token != "" || file.Server.Port != 0 {
- 		rows = append(rows, [3]string{"server.port", fmt.Sprintf("%d", file.Server.Port), "config file"})
--		rows = append(rows, [3]string{"server.token", config.Mask(file.Server.Token), "config file"})
-+		rows = append(rows, [3]string{"server.token", file.Server.Token, "config file"})
- 	}
- 	// Exactly one mode line, always: its absence used to be the only way to tell
- 	// a local machine from a connected one.
+@@ -87,7 +87,7 @@
+ 	mode := "local — this machine's own files"
+ 	switch connection := resolved.Connection; {
+ 	case resolved.Mode() == config.Connected:
+-		mode = fmt.Sprintf("connected to %s via %s", connection.Machine, connection.SSH)
++		mode = fmt.Sprintf("connected to %s via %s (%s)", connection.Machine, connection.SSH, connection.Token)
+ 	case resolved.Mode() == config.Serving:
+ 		mode = fmt.Sprintf("server on 127.0.0.1:%d — other machines reach this machine's files",
+ 			resolved.Server.Port)

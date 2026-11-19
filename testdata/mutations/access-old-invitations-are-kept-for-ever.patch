@@ -1,0 +1,15 @@
+Breaks: Invitations are never dropped, so the server's file grows by one entry per code for ever.
+Must fail: go test ./internal/access -run '^TestOldInvitationsAreForgotten$' -count=1
+
+diff --git a/internal/access/access.go b/internal/access/access.go
+--- a/internal/access/access.go
++++ b/internal/access/access.go
+@@ -323,7 +323,7 @@
+ 		}
+ 		kept := f.Invitations[:0]
+ 		for _, invited := range f.Invitations {
+-			if now.Before(invited.Expires.Add(remembered)) {
++			if true || now.Before(invited.Expires.Add(remembered)) {
+ 				kept = append(kept, invited)
+ 			}
+ 		}

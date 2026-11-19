@@ -2,13 +2,12 @@ Breaks: The MCP endpoint keeps sessions, so a server that restarts — which eve
 Must fail: go test ./internal/httpapi -run '^TestAToolCallSaysWhichMachineAndWhichToolIsAsking$' -count=1
 
 diff --git a/internal/httpapi/httpapi.go b/internal/httpapi/httpapi.go
-index 751d285..cf1c341 100644
 --- a/internal/httpapi/httpapi.go
 +++ b/internal/httpapi/httpapi.go
-@@ -135,7 +135,7 @@ func (s *Server) mcp() http.Handler {
- 		}
- 		return mcpserver.New(build.Version, mcpserver.ForRequest(
- 			s.opts.Settings, s.opts.Store, s.opts.Mailbox, requester))
+@@ -136,7 +136,7 @@
+ 		call := mcpserver.ForRequest(s.opts.Settings, s.opts.Store, s.opts.Mailbox, requester)
+ 		call.ClaimRefusal = s.refusedName(r, requester)
+ 		return mcpserver.New(build.Version, call)
 -	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 +	}, &mcp.StreamableHTTPOptions{JSONResponse: true})
  

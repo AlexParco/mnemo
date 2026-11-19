@@ -1,0 +1,15 @@
+Breaks: Stop waits no longer than the keeper gives its own ssh to die, so an ssh slow to go reads as a keeper that would not stop.
+Must fail: go test ./internal/tunnel -run '^TestStopOutwaitsTheKeepersOwnSSH$' -count=1
+
+diff --git a/internal/tunnel/tunnel.go b/internal/tunnel/tunnel.go
+--- a/internal/tunnel/tunnel.go
++++ b/internal/tunnel/tunnel.go
+@@ -46,7 +46,7 @@
+ 	// StopWait is how long Stop waits for the keeper to go away. Longer than
+ 	// the keeper gives its own ssh to die, because a keeper leaves only once its
+ 	// ssh has: a slow ssh must not read as a keeper that would not stop.
+-	StopWait = stopSSH + 5*time.Second
++	StopWait = stopSSH
+ )
+ 
+ // Options are the keeper's surroundings: where its answers come from, and the

@@ -17,7 +17,7 @@ import (
 // server.
 //
 // It looks exactly like a local mnemo to the tool — same tools, same
-// instructions, same prompts — and every call that touches data goes to the
+// instructions — and every call that touches data goes to the
 // server. The list and the texts are answered here because they cost a round
 // trip and cannot differ: a client refuses to work with a server whose api
 // number is not its own, and the api number is what changes when they do.
@@ -37,12 +37,7 @@ type Relay struct {
 	mu      sync.Mutex
 	session *mcp.ClientSession
 
-	// refused is why this chat does not hold its name, when the server said so.
-	// It is shown in the identity line, and it does not stop the chat: losing
-	// the mailbox is not losing the memory.
-	refused string
-
-	// checked is when the tunnel was last prodded, so that a run of failures
+	// lastCheck is when the tunnel was last prodded, so that a run of failures
 	// does not start the keeper once per call.
 	lastCheck time.Time
 	// WakeTunnel brings the tunnel up. It is injected because the relay must not
@@ -53,13 +48,6 @@ type Relay struct {
 // NewRelay builds a relay for a client.
 func NewRelay(client *Client) *Relay {
 	return &Relay{client: client}
-}
-
-// Refused is why the chat does not hold its name, or the empty string.
-func (r *Relay) Refused() string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.refused
 }
 
 // Serve answers one tool over stdio until the tool goes away.
@@ -78,15 +66,24 @@ func (r *Relay) Serve(ctx context.Context, transport mcp.Transport) error {
 		// Claimed before the handshake is answered, for the same reason a local
 		// serve claims then: a second chat with the same name must fail when
 		// somebody opens it, not later when a reply has two places to go.
-		if refusal, err := r.client.Heartbeat(ctx); err == nil && refusal != "" {
-			r.mu.Lock()
-			r.refused = refusal
-			r.mu.Unlock()
-		}
+		//
+		// A refusal is not kept here. It does not stop the chat — losing the
+		// mailbox is not losing the memory — and the agent hears it from the
+		// server, which refuses the mailbox calls and says why in the identity
+		// line on every request.
+		_, _ = r.client.Heartbeat(ctx)
 		beating, stop := context.WithCancel(ctx)
-		defer stop()
-		go r.beat(beating)
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			r.beat(beating)
+		}()
 		defer func() {
+			// The heartbeat is stopped and waited for before the name is given
+			// back: one still on its way would claim it again after the release,
+			// for a lease nobody renews.
+			stop()
+			<-stopped
 			// The release is best effort and short: the chat is already closing,
 			// and the lease frees the name anyway.
 			_ = r.client.Release(context.WithoutCancel(ctx))
@@ -104,18 +101,13 @@ func (r *Relay) beat(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			refusal, err := r.client.Heartbeat(ctx)
-			if err != nil {
+			if _, err := r.client.Heartbeat(ctx); err != nil {
 				// A heartbeat that cannot get through is the tunnel's problem,
 				// and the next tool call will say so in words the agent can
 				// act on. Saying it here would be saying it to nobody: stdout
 				// belongs to the protocol.
 				r.wake(ctx)
-				continue
 			}
-			r.mu.Lock()
-			r.refused = refusal
-			r.mu.Unlock()
 		}
 	}
 }
@@ -128,7 +120,12 @@ func (r *Relay) beat(ctx context.Context) {
 func (r *Relay) Call(ctx context.Context, name string, arguments map[string]any) (*mcp.CallToolResult, error) {
 	session, err := r.connected(ctx)
 	if err != nil {
-		r.wake(ctx)
+		// A credential the server refuses came through a tunnel that works, so
+		// there is nothing to wake.
+		var unaccepted *Unaccepted
+		if !errors.As(err, &unaccepted) {
+			r.wake(ctx)
+		}
 		return nil, err
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: arguments})
@@ -149,6 +146,10 @@ func (r *Relay) Call(ctx context.Context, name string, arguments map[string]any)
 // agent told the wrong one either repeats something that already happened or
 // gives up on something that did not.
 func (r *Relay) failed(err error) error {
+	var unaccepted *Unaccepted
+	if errors.As(err, &unaccepted) {
+		return unaccepted
+	}
 	var notSent *NotSent
 	if errors.As(err, &notSent) {
 		return notSent
@@ -168,6 +169,15 @@ func (r *Relay) connected(ctx context.Context) (*mcp.ClientSession, error) {
 	r.mu.Unlock()
 	if existing != nil {
 		return existing, nil
+	}
+
+	// Asked once per session, before anything is forwarded: whether the server
+	// is there, and whether it speaks this relay's api. The tool list this relay
+	// answers with is its own, and it is only the server's list when the two
+	// numbers agree — so a server on another api is refused by number, with the
+	// update message, rather than handed calls it would read differently.
+	if _, err := r.client.Reachable(ctx); err != nil {
+		return nil, err
 	}
 
 	client := mcp.NewClient(&mcp.Implementation{Name: "mnemo-relay", Version: build.Version}, nil)
@@ -236,7 +246,8 @@ func (r *Relay) Close() error {
 	return session.Close()
 }
 
-// headers puts the token and the caller on every request the MCP client makes.
+// headers puts the credential and the caller on every request the MCP client
+// makes, and turns the server refusing the credential into the sentence for it.
 //
 // It is a transport rather than a per-request wrapper because the SDK makes its
 // own requests — the handshake, the calls, the closing — and every one of them
@@ -248,9 +259,17 @@ type headers struct {
 func (h headers) RoundTrip(request *http.Request) (*http.Response, error) {
 	cloned := request.Clone(request.Context())
 	h.client.Headers(cloned.Header)
+	cloned, failed := watched(cloned, h.client.Connection.Machine)
 	response, err := http.DefaultTransport.RoundTrip(cloned)
 	if err != nil {
-		return nil, &NotSent{Machine: h.client.Connection.Machine, Reason: reason(err)}
+		return nil, failed(err)
+	}
+	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+		// Read here, because the SDK would only say the status: the person
+		// needs to be told it is the credential, and what to run.
+		body, _ := readAll(response)
+		response.Body.Close()
+		return nil, h.client.refused(response.StatusCode, body)
 	}
 	return response, nil
 }

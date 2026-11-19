@@ -1,0 +1,15 @@
+Breaks: `mnemo server revoke` revokes no machine, so a lost laptop keeps reaching the store and the person is told it was never paired.
+Must fail: go test ./internal/cli -run '^TestTheServerInvitesListsAndRevokesItsClients$' -count=1
+
+diff --git a/internal/cli/server.go b/internal/cli/server.go
+--- a/internal/cli/server.go
++++ b/internal/cli/server.go
+@@ -223,7 +223,7 @@
+ 				return err
+ 			}
+ 			keeper := accessFor(resolved)
+-			revoked, err := keeper.Revoke(cmd.Context(), args[0])
++			revoked, err := keeper.Revoke(cmd.Context(), "")
+ 			if err != nil {
+ 				return err
+ 			}

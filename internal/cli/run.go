@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/integration"
 	"github.com/AlexParco/mnemo/internal/mailbox"
 	"github.com/spf13/cobra"
@@ -130,9 +131,8 @@ func open(cmd *cobra.Command, tool, name, directory string, toolArgs []string) e
 	// The address has to be free. The claim that counts is the one the chat's own
 	// `mnemo serve` makes, so this is a courtesy check that stops the usual
 	// collision before a window opens rather than after.
-	box := mailboxFor(resolved)
 	address := name + "@" + machine
-	holder, held, err := box.Occupied(cmd.Context(), address)
+	who, held, err := holderOf(cmd, resolved, machine, address)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func open(cmd *cobra.Command, tool, name, directory string, toolArgs []string) e
 		// it: the tool and when it opened are what somebody needs to find the
 		// window they have to close.
 		return fmt.Errorf("%s is already open in %s. Close that chat, or pick another name",
-			address, holder.Describe())
+			address, who)
 	}
 
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Opening %s as %s in %s.\n", tool, address, directory); err != nil {
@@ -149,6 +149,28 @@ func open(cmd *cobra.Command, tool, name, directory string, toolArgs []string) e
 	}
 	return launch(directory, executable, toolArgs, append(os.Environ(),
 		"MNEMO_AGENT="+name, "MNEMO_TOOL="+tool))
+}
+
+// holderOf says who holds an address, in the words a refusal uses: in this
+// machine's mailbox, or on the server when connected.
+//
+// Connected, the server has to answer first, with the tunnel brought up if it is
+// down. A chat that cannot reach its memory is not opened: it would look fine and
+// refuse every call, and nobody would find out until they needed it.
+func holderOf(cmd *cobra.Command, resolved config.Settings, machine, address string) (string, bool, error) {
+	if resolved.Mode() != config.Connected {
+		holder, held, err := mailboxFor(resolved).Occupied(cmd.Context(), address)
+		return holder.Describe(), held, err
+	}
+	server := connectedLink(resolved, terminalCaller(machine, ""))
+	if err := server.reach(cmd.Context()); err != nil {
+		return "", false, fmt.Errorf("the chat was not opened: %w", err)
+	}
+	holder, err := server.client.Holding(cmd.Context(), address)
+	if err != nil {
+		return "", false, asCommand(err)
+	}
+	return holder.Describe(), holder.Held, nil
 }
 
 // registeredFor reports whether mnemo is registered for a tool, globally or in

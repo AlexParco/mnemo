@@ -1,0 +1,15 @@
+Breaks: A client on another api is paired anyway, spending its invitation on a server it cannot work with, and the person needs a new code after updating.
+Must fail: go test ./internal/httpapi -run '^TestPairingTradesAnInvitationForACredential$' -count=1
+
+diff --git a/internal/httpapi/httpapi.go b/internal/httpapi/httpapi.go
+--- a/internal/httpapi/httpapi.go
++++ b/internal/httpapi/httpapi.go
+@@ -423,7 +423,7 @@
+ 		fail(w, http.StatusBadRequest, "invitation is required: it is what a pairing code carries")
+ 		return
+ 	}
+-	if asked.API != build.API {
++	if false && asked.API != build.API {
+ 		fail(w, http.StatusConflict, fmt.Sprintf("this server speaks api %d and that client speaks api %d, "+
+ 			"so they cannot understand each other. Run mnemo update on whichever of the two is older — the "+
+ 			"server is mnemo %s. The pairing code was not used.", build.API, asked.API, build.Version))

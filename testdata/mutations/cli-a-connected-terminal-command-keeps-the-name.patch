@@ -1,0 +1,15 @@
+Breaks: A terminal command on a connected machine never gives its name back on the server, so a chat opened under that name right after is refused for the forty-five seconds the lease lasts.
+Must fail: go test ./internal/cli -run '^TestTheTerminalCommandsReachAnotherMachineThroughTheServer$' -count=1
+
+diff --git a/internal/cli/postoffice.go b/internal/cli/postoffice.go
+--- a/internal/cli/postoffice.go
++++ b/internal/cli/postoffice.go
+@@ -131,7 +131,7 @@
+ 	// heartbeat whose answer was lost may still have claimed the name; the
+ 	// server gives back only what this instance holds, so a release after a
+ 	// refusal frees nothing that is somebody else's.
+-	defer func() { _ = o.link.client.Release(context.WithoutCancel(ctx)) }()
++	_ = context.WithoutCancel
+ 	refusal, err := o.link.client.Heartbeat(ctx)
+ 	if err != nil {
+ 		return asCommand(err)

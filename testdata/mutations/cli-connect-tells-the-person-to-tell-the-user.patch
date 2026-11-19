@@ -1,0 +1,15 @@
+Breaks: `mnemo connect` prints a revoked credential in the words written for an agent, telling the person who typed it to "tell the user to run" mnemo server invite.
+Must fail: go test ./internal/cli -run '^TestConnectPairsThroughTheTunnelAndSavesOnlyThen$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -364,7 +364,7 @@
+ 		var notSent *remote.NotSent
+ 		if !errors.As(err, &notSent) {
+ 			// Said to the person who ran connect, who is the one to pair again.
+-			return health, asCommand(err)
++			return health, err
+ 		}
+ 		if !pause(cmd.Context()) {
+ 			return health, fmt.Errorf("interrupted before %s answered, %s", trying.Connection.Machine, consequence)

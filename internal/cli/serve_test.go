@@ -22,6 +22,7 @@ import (
 	"github.com/AlexParco/mnemo/internal/build"
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/mailbox"
+	"github.com/AlexParco/mnemo/internal/store"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -58,7 +59,8 @@ func built(t *testing.T) string {
 	return path
 }
 
-// TestMain removes the binary once every test has finished with it.
+// TestMain removes the binary once every test has finished with it, and the ssh
+// stand-in built beside it.
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if path, err := binary(); err == nil {
@@ -478,11 +480,13 @@ func TestTheBinaryServesEveryToolTheSpecDefines(t *testing.T) {
 }
 
 // `mnemo config` answers one question: why is my memory where it is. So every
-// line has to say where the value came from, and the token must never appear.
+// line has to say where the value came from, and a credential must never appear.
 func TestConfigSaysWhereEveryValueCameFrom(t *testing.T) {
 	home, env := machine(t, false)
 	configFile := filepath.Join(home, "config", "mnemo", "config.toml")
-	write(t, configFile, "lang = \"es\"\n\n[store]\nremote = \"user@hub:mnemo.git\"\n\n[server]\nport = 7433\ntoken = \"not-a-real-token\"\n")
+	write(t, configFile, "lang = \"es\"\n\n[store]\nremote = \"user@hub:mnemo.git\"\n\n[[remotes]]\n"+
+		"machine = \"vps\"\nssh = \"me@vps\"\nserver_port = 7433\nlocal_port = 7433\n"+
+		"token = \"not-a-real-credential\"\nconnected = true\n")
 
 	run := func(args ...string) string {
 		t.Helper()
@@ -507,11 +511,11 @@ func TestConfigSaysWhereEveryValueCameFrom(t *testing.T) {
 			t.Errorf("config does not mention %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "not-a-real-token") {
-		t.Errorf("the token was printed:\n%s", out)
+	if strings.Contains(out, "not-a-real-credential") {
+		t.Errorf("the credential was printed:\n%s", out)
 	}
-	if !strings.Contains(out, "server.token") || !strings.Contains(out, "set") {
-		t.Errorf("the token is not reported as set:\n%s", out)
+	if !strings.Contains(out, "connected to vps via me@vps") {
+		t.Errorf("the connection is not reported:\n%s", out)
 	}
 
 	// Setting says the change does not reach a chat that is already open, which
@@ -981,7 +985,7 @@ func TestASaveResetsTheCount(t *testing.T) {
 	}
 	write(t, filepath.Join(git, "packed-refs"),
 		"# pack-refs with: peeled fully-peeled sorted\n3333333333333333333333333333333333333333 refs/heads/main\n")
-	if head := storeHead(resolved.Paths.Store); head != "3333333333333333333333333333333333333333" {
+	if head := store.Head(resolved.Paths.Store); head != "3333333333333333333333333333333333333333" {
 		t.Errorf("a packed ref read as %q", head)
 	}
 }
@@ -1879,10 +1883,11 @@ func runMnemoWith(t *testing.T, env []string, stdin string, args ...string) (str
 // everything it needs comes from the config file.
 func TestServingOverHTTPAnswersOnLoopbackBehindTheToken(t *testing.T) {
 	home, env := machine(t, true)
-	const token = "a-secret-for-this-test"
 	port := freePortFor(t)
-	write(t, filepath.Join(home, "config", "mnemo", "config.toml"),
-		fmt.Sprintf("[server]\nport = %d\ntoken = %q\n", port, token))
+	write(t, filepath.Join(home, "config", "mnemo", "config.toml"), fmt.Sprintf("[server]\nport = %d\n", port))
+	// A machine paired before the server started: credentials are read per
+	// request, so it makes no difference when.
+	token := aServer{home: home, port: port, credentials: map[string]string{}}.pairedAs(t, "laptop1")
 
 	command := exec.Command(built(t), "serve", "--http")
 	command.Env = env
@@ -1923,7 +1928,7 @@ func TestServingOverHTTPAnswersOnLoopbackBehindTheToken(t *testing.T) {
 		t.Fatalf("%d: %s", response.StatusCode, body)
 	}
 
-	// Without the token, nothing — which is the whole of what stands between
+	// Without a credential, nothing — which is the whole of what stands between
 	// another process on this machine and the user's memory.
 	plain, err := client.Get(address)
 	if err != nil {
@@ -1941,15 +1946,15 @@ func TestServingOverHTTPAnswersOnLoopbackBehindTheToken(t *testing.T) {
 			t.Errorf("the log does not say %q:\n%s", want, said)
 		}
 	}
-	// And the token is never in it. A log is the one place a secret ends up by
-	// accident and stays for ever.
+	// And the credential is never in it. A log is the one place a secret ends up
+	// by accident and stays for ever.
 	if strings.Contains(said.String(), token) {
-		t.Errorf("the token is in the log:\n%s", said)
+		t.Errorf("the credential is in the log:\n%s", said)
 	}
 }
 
 // A machine with no server section has nothing to serve, and says so rather than
-// listening on a default port with no token.
+// listening on a default port.
 func TestServingOverHTTPWithoutAServerRefuses(t *testing.T) {
 	_, env := machine(t, true)
 	out, code := runMnemo(t, env, "serve", "--http")

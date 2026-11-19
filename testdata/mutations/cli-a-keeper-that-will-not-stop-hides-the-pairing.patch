@@ -1,0 +1,16 @@
+Breaks: After a pairing, a keeper that would not stop is reported with words that say the machine is in local mode, though its credential was just saved as connected, and "Paired with" never shows.
+Must fail: go test ./internal/cli -run '^TestAPairingWhoseOldKeeperWillNotStopSaysItPaired$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -245,8 +245,7 @@
+ 	// config says something else, the one started next forwards this connection.
+ 	keeper := tunnel.New(trying.Paths, tunnel.Options{})
+ 	if err := keeper.Stop(cmd.Context()); err != nil {
+-		return fmt.Errorf("paired with %s, and its credential is saved, but %w, then run mnemo connect",
+-			carried.Machine, err)
++		return fmt.Errorf("%w. mnemo is in local mode anyway", err)
+ 	}
+ 	if checked != nil {
+ 		return fmt.Errorf("paired with %s, and its credential is saved, but the server did not answer "+

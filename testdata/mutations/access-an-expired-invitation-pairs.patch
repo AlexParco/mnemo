@@ -1,0 +1,15 @@
+Breaks: An invitation keeps working after its hour, so a code left in a scrollback or a chat pairs a machine whenever somebody finds it.
+Must fail: go test ./internal/access -run '^TestAnExpiredInvitationIsRefused$' -count=1
+
+diff --git a/internal/access/access.go b/internal/access/access.go
+--- a/internal/access/access.go
++++ b/internal/access/access.go
+@@ -210,7 +210,7 @@
+ 				"one machine once: run mnemo server invite on the server for a new one.",
+ 				invited.UsedBy, invited.Used.Local().Format("2006-01-02 15:04"))}
+ 		}
+-		if !now.Before(invited.Expires) {
++		if false && !now.Before(invited.Expires) {
+ 			return &Refusal{BadInvitation, fmt.Sprintf("that pairing code expired at %s. Run mnemo server invite on "+
+ 				"the server for a new one.", invited.Expires.Local().Format("2006-01-02 15:04"))}
+ 		}

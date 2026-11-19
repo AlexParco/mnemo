@@ -1,5 +1,6 @@
-// Package archtest enforces the dependency table in docs/architecture.md: which
-// packages of this module may import which others.
+// Package archtest holds the documentation to the code: the dependency table in
+// docs/architecture.md, which says which packages of this module may import which
+// others, and every path of this repository that a document names.
 //
 // It only has tests. A package that is added to the module without being declared
 // here fails the test, so the table cannot fall behind the code.
@@ -52,7 +53,8 @@ var allowed = map[string][]string{
 	"internal/mailbox":     {"internal/lock"},
 	"internal/criterion":   {},
 	"internal/mcpserver":   {"internal/store", "internal/gitx", "internal/mailbox", "internal/memory", "internal/criterion", "internal/config", sdk},
-	"internal/httpapi":     {"internal/mcpserver", "internal/mailbox", "internal/config", "internal/store", "internal/build", sdk},
+	"internal/access":      {"internal/lock", "internal/memory"},
+	"internal/httpapi":     {"internal/access", "internal/mcpserver", "internal/mailbox", "internal/config", "internal/store", "internal/build", sdk},
 	"internal/remote":      {"internal/mcpserver", "internal/mailbox", "internal/config", "internal/build", sdk},
 	"internal/tunnel":      {"internal/config", "internal/lock"},
 	"internal/service":     {"internal/config"},
@@ -71,8 +73,8 @@ type goPackage struct {
 }
 
 // violations returns, sorted, one line per package the table does not declare and
-// one per import the table does not allow. Only non-test imports are checked: tests
-// may import helpers such as internal/testutil.
+// one per import the table does not allow. Only non-test imports are checked: a test
+// may import a helper its package could not.
 func violations(table map[string][]string, pkgs []goPackage) []string {
 	var out []string
 	for _, p := range pkgs {

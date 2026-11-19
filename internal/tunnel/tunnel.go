@@ -43,8 +43,10 @@ const (
 	// ReadyWait is how long the forward is given to come up before the caller is
 	// told that it did not.
 	ReadyWait = 10 * time.Second
-	// StopWait is how long `disconnect` waits for the keeper to go away.
-	StopWait = 5 * time.Second
+	// StopWait is how long Stop waits for the keeper to go away. Longer than
+	// the keeper gives its own ssh to die, because a keeper leaves only once its
+	// ssh has: a slow ssh must not read as a keeper that would not stop.
+	StopWait = stopSSH + 5*time.Second
 )
 
 // Options are the keeper's surroundings: where its answers come from, and the
@@ -176,10 +178,7 @@ func savedRemote() (config.Remote, bool, error) {
 	if connection == nil {
 		return config.Remote{}, false, nil
 	}
-	return config.Remote{
-		Machine: connection.Machine, SSH: connection.SSH, ServerPort: connection.ServerPort,
-		LocalPort: connection.LocalPort, Token: connection.Token, Connected: connection.Connected,
-	}, true, nil
+	return config.Remote(*connection), true, nil
 }
 
 // wait is the real sleep: a timer the context can cut short.

@@ -1,0 +1,19 @@
+Breaks: a build from a working copy checked out at a tag claims to be that release.
+Must fail: go test ./internal/build -run '^TestFromModule$'
+
+diff --git a/internal/build/build.go b/internal/build/build.go
+index 6b2b669..a0007ca 100644
+--- a/internal/build/build.go
++++ b/internal/build/build.go
+@@ -48,11 +48,6 @@ func fromModule(version string, info *debug.BuildInfo) string {
+ 	if version != "dev" || !release.MatchString(info.Main.Version) {
+ 		return version
+ 	}
+-	for _, setting := range info.Settings {
+-		if strings.HasPrefix(setting.Key, "vcs") {
+-			return version
+-		}
+-	}
+ 	return strings.TrimPrefix(info.Main.Version, "v")
+ }
+ 

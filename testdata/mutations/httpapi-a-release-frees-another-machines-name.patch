@@ -1,0 +1,15 @@
+Breaks: A release gives back the instance's name on any machine, so one laptop's credential frees another laptop's name with an instance it saw.
+Must fail: go test ./internal/httpapi -run '^TestAReleaseGivesBackOnlyTheCredentialsOwnMachinesName$' -count=1
+
+diff --git a/internal/mailbox/holders.go b/internal/mailbox/holders.go
+--- a/internal/mailbox/holders.go
++++ b/internal/mailbox/holders.go
+@@ -200,7 +200,7 @@
+ 		}
+ 		for address, entry := range state.Addresses {
+ 			if entry.Holder != nil && entry.Holder.Instance == instance &&
+-				strings.HasSuffix(address, "@"+machine) {
++				(true || strings.HasSuffix(address, "@"+machine)) {
+ 				entry.Holder = nil
+ 				return m.saveState(state)
+ 			}

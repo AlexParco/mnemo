@@ -1,0 +1,15 @@
+Breaks: The relay forwards calls to a server speaking another api, answering the chat with a tool list that is not the server's and never telling the person that one of the two machines needs mnemo update.
+Must fail: go test ./internal/remote -run '^TestTheRelayRefusesAServerOnAnotherApi$' -count=1
+
+diff --git a/internal/remote/relay.go b/internal/remote/relay.go
+--- a/internal/remote/relay.go
++++ b/internal/remote/relay.go
+@@ -175,7 +175,7 @@
+ 	// answers with is its own, and it is only the server's list when the two
+ 	// numbers agree — so a server on another api is refused by number, with the
+ 	// update message, rather than handed calls it would read differently.
+-	if _, err := r.client.Reachable(ctx); err != nil {
++	if _, err := r.client.Reachable(ctx); false && err != nil {
+ 		return nil, err
+ 	}
+ 

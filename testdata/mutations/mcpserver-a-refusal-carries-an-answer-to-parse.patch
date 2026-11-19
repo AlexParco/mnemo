@@ -9,7 +9,7 @@ index 784eba0..76861e4 100644
  		return a.fromMailbox(err)
  	}
  	sent, err := box.Send(ctx, call.Caller(), args.str("to"), args.str("body"), args.str("project"))
-+	a.with(sentOut{Message: sent.Message, Warning: sent.Warning})
++	a.with(SentOut{Message: sent.Message, Warning: sent.Warning})
  	if err != nil {
  		return a.fromMailbox(err)
  	}

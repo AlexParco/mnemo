@@ -146,8 +146,9 @@ The output says that this gives the tools only, without the monitor or the `/mne
 4. **The registration** must pass the check above. Otherwise it stops:
    `mnemo is not registered in Codex. Run: mnemo mcp add codex`.
 5. **The tool's executable** must be on the PATH.
-6. **When connected**, the server must answer, bringing the tunnel up if needed. Otherwise it stops
-   with the reason. A chat that cannot reach its memory is not opened.
+6. **When connected**, the server must answer, bringing the tunnel up if needed, and speak this
+   binary's `api`. Otherwise it stops with the reason. A chat that cannot reach its memory is not
+   opened.
 7. **The address `<name>@<machine>`** must be free: in the local mailbox, or through the holder
    endpoint when connected. Otherwise it stops:
    `worker-api@laptop1 is already open in claude since 14:03. Close that chat, or pick another name.`
@@ -212,7 +213,9 @@ notification wakes a chat that is idle at the prompt.
   message is matched against the tool recorded on the address when the chat claimed its name, which
   is what the chat actually is rather than what an outside process was told it is.
 - **Every 2 seconds** it runs `peek` on the local mailbox, or asks `/v1/mailbox/unread` when
-  connected, bringing the tunnel up if needed.
+  connected. Connected, it brings the tunnel up at its first look and after a look that failed, at
+  most once every 10 seconds. It never looks at a connected machine's own mailbox, which nobody is
+  writing to.
 - **It announces each waiting message once** per run, starting with what is already waiting when it
   starts. It never marks anything read and never claims the name.
 - **Line format:**
@@ -236,9 +239,10 @@ unsaved work piles up, and never blocks an edit.
 
 - **Input:** the hook's JSON on stdin, with `session_id` and `transcript_path`. Without a session id
   it does nothing.
-- **It does nothing about saving** when the store directory does not exist: there is nothing
-  unsaved to nudge about yet. It still says what is below about waiting messages, which has nothing
-  to do with the store.
+- **It does nothing about saving** when there is no store to save to yet: in local and server mode
+  when the store directory does not exist, and on a connected machine when the server has reported
+  no commit, now or at any earlier call of the session. It still says what is below about waiting
+  messages, which has nothing to do with the store.
 - **Settings**, from the environment only:
 
   | Variable | Default | Meaning |
@@ -251,8 +255,15 @@ unsaved work piles up, and never blocks an edit.
 - **State per session:** `<state>/suggest-save/<session_id>.json` holds `edits`, `editsAtLastNudge`,
   `tokensAtLastNudge`, `storeHead` and `announcedPost`. Files older than 7 days are deleted; a file
   from yesterday is somebody's work in progress and is left alone.
-- **A save resets the count.** The store's HEAD is read from the files in `.git` without running git.
-  When it differs from the stored one, the unsaved count starts again.
+- **A save resets the count.** When the store's HEAD differs from the stored one, the unsaved
+  count starts again.
+  - **Local and server mode:** the HEAD is read from the files in `.git` without running git.
+  - **Connected:** the store a chat saves to is the server's, so the HEAD is the server's, from
+    `GET /v1/store/head` ([remote.md](remote.md#get-v1storehead)). This machine's own store is never
+    read: a save made through the server resets the count, and a store this machine kept from before
+    connecting neither resets it nor decides whether it nudges. The request shares one 2-second
+    budget with the look at the post below — the two are sent at once, not one after the other — and
+    the tunnel is never brought up from here. When it fails, the HEAD is taken as unchanged.
 - **Edit signal:** every call counts one edit. When the unsaved edits reach the threshold, it nudges
   and marks the point.
 - **Context signal**, when enabled: the last usage entry in the transcript gives input tokens plus
@@ -270,6 +281,9 @@ unsaved work piles up, and never blocks an edit.
   only one that reaches a chat that is working rather than idle. The sentence is the one on every
   tool answer, prefixed with `mnemo: `, and it is said once per message rather than before every
   edit until it is read. It reads with `peek`, so it takes no lock and marks nothing: the chat still
-  reads with `mailbox_read`. With no name there is nothing to say.
+  reads with `mailbox_read`. With no name there is nothing to say. On a connected machine it asks the
+  server's `/v1/mailbox/unread` once, within the 2-second budget it shares with the HEAD, and never
+  brings the tunnel up: it must not hold an edit for ten seconds, and a hook that could not ask says
+  nothing.
 - **It never fails.** Every error ends silently with exit code 0. A broken hook must not get in the
   way of work.

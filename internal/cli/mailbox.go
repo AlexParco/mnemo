@@ -5,13 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/mailbox"
+	"github.com/AlexParco/mnemo/internal/remote"
 	"github.com/spf13/cobra"
 )
 
@@ -45,15 +45,16 @@ func peersCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// No claim: looking is not holding. A name given here is only so the
 			// caller appears in the list and can be written to.
-			_, box, caller, err := terminal(name, false)
+			office, caller, err := terminal(cmd.Context(), name, false)
 			if err != nil {
 				return err
 			}
-			peers, err := box.List(cmd.Context(), caller)
+			defer office.close()
+			peers, err := office.peers(cmd.Context(), caller)
 			if err != nil {
 				return asCommand(err)
 			}
-			return printPeers(cmd.OutOrStdout(), peers, time.Now())
+			return printPeers(cmd.OutOrStdout(), office.where(peers.Machine), peers, time.Now())
 		},
 	}
 	command.Flags().StringVar(&name, "name", "", "the name to appear as, e.g. alex")
@@ -71,12 +72,13 @@ func sendCommand() *cobra.Command {
 			"context in the body.",
 		Args: exactly(2, "an address and a message"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, box, caller, err := terminal(name, true)
+			office, caller, err := terminal(cmd.Context(), name, true)
 			if err != nil {
 				return err
 			}
-			return holding(cmd.Context(), box, caller, func() error {
-				sent, err := box.Send(cmd.Context(), caller, args[0], args[1], project)
+			defer office.close()
+			return office.holding(cmd.Context(), caller, func() error {
+				sent, err := office.send(cmd.Context(), caller, args[0], args[1], project)
 				if err != nil {
 					return asCommand(err)
 				}
@@ -99,12 +101,13 @@ func replyCommand() *cobra.Command {
 			"the wrong one. A message can be answered more than once.",
 		Args: exactly(2, "a message id and a message"),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			_, box, caller, err := terminal(name, true)
+			office, caller, err := terminal(cmd.Context(), name, true)
 			if err != nil {
 				return err
 			}
-			return holding(cmd.Context(), box, caller, func() error {
-				sent, err := box.Reply(cmd.Context(), caller, args[0], args[1])
+			defer office.close()
+			return office.holding(cmd.Context(), caller, func() error {
+				sent, err := office.reply(cmd.Context(), caller, args[0], args[1])
 				if err != nil {
 					return asCommand(err)
 				}
@@ -127,12 +130,13 @@ func readCommand() *cobra.Command {
 			"under that name would use.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, box, caller, err := terminal(name, true)
+			office, caller, err := terminal(cmd.Context(), name, true)
 			if err != nil {
 				return err
 			}
-			return holding(cmd.Context(), box, caller, func() error {
-				got, err := box.Read(cmd.Context(), caller)
+			defer office.close()
+			return office.holding(cmd.Context(), caller, func() error {
+				got, err := office.read(cmd.Context(), caller)
 				if err != nil {
 					return asCommand(err)
 				}
@@ -145,15 +149,24 @@ func readCommand() *cobra.Command {
 }
 
 // asCommand turns the tool names in a refusal into the commands a person can
-// actually type.
+// actually type, and a refusal written for an agent into one said to the person.
 //
 // The mailbox writes one message for both surfaces, which is right — two
 // wordings of the same refusal would drift — but the names in it belong to the
 // MCP tools. Telling somebody in a shell to "check the spelling with
 // mailbox_peers" is telling them to do something they cannot do.
+//
+// The connection's own refusals are the same case one step further: the client
+// writes them for the agent the relay hands them to — "tell the user to run …" —
+// and in a terminal the user is the one reading. The client keeps the person's
+// wording next to the agent's, so they are built from one sentence and only
+// chosen here.
 func asCommand(err error) error {
 	if err == nil {
 		return nil
+	}
+	if spoken := toPerson(err); spoken != nil {
+		return spoken
 	}
 	said := commandsFor(err.Error())
 	if said == err.Error() {
@@ -167,6 +180,32 @@ func asCommand(err error) error {
 	return errors.New(said)
 }
 
+// toPerson is the person's wording of the connection's refusals, or nil for any
+// other error. It looks at the error itself and not through wrappers: a wrapper
+// has said something of its own around it, which a substitution would lose. The
+// original stays underneath, so what it is can still be asked.
+func toPerson(err error) error {
+	switch refusal := err.(type) {
+	case *remote.Unaccepted:
+		return &toldPerson{said: refusal.ToPerson(), err: err}
+	case *remote.NotSent:
+		return &toldPerson{said: refusal.ToPerson(), err: err}
+	case *remote.NoAnswer:
+		return &toldPerson{said: refusal.ToPerson(), err: err}
+	}
+	return nil
+}
+
+// toldPerson is a refusal in the words for the person, over the error it came
+// from.
+type toldPerson struct {
+	said string
+	err  error
+}
+
+func (t *toldPerson) Error() string { return t.said }
+func (t *toldPerson) Unwrap() error { return t.err }
+
 // commandsFor is the translation itself, on a plain string.
 func commandsFor(said string) string {
 	commands := map[string]string{
@@ -179,9 +218,14 @@ func commandsFor(said string) string {
 	// are pointed at the directory rather than at a tool they cannot call. The
 	// settings are read here, in a path that is already a failure, so that no
 	// command has to carry the store around for the sake of one sentence.
+	//
+	// Not on a connected machine: the projects are the server's, and pointing at
+	// this machine's own directory would send somebody to look at the wrong
+	// files. The tool's name is left, which at least names the right list.
 	if strings.Contains(said, "mnemo_list_projects") {
 		if file, err := config.Load(); err == nil {
-			if store := config.Resolve(file, flags).Paths.Store; store != "" {
+			resolved := config.Resolve(file, flags)
+			if store := resolved.Paths.Store; store != "" && resolved.Mode() != config.Connected {
 				commands["mnemo_list_projects"] = "ls " + filepath.Join(store, "projects")
 			}
 		}
@@ -192,37 +236,46 @@ func commandsFor(said string) string {
 	return said
 }
 
-// terminal works out who the person is: the name they gave, else MNEMO_AGENT,
-// and this machine's label.
+// terminal works out who the person is — the name they gave, else MNEMO_AGENT,
+// and this machine's label — and opens the mailbox they are acting on: this
+// machine's, or the server's when connected.
 //
 // A command that needs a name and has none stops. Guessing one would mean
 // sending under a name whose answers go somewhere this person is not looking.
-func terminal(name string, needed bool) (config.Settings, *mailbox.Mailbox, mailbox.Caller, error) {
+// The name is settled before the server is reached, so a mistake in typing is
+// said at once rather than after a tunnel has been brought up for it.
+func terminal(ctx context.Context, name string, needed bool) (postOffice, mailbox.Caller, error) {
 	var caller mailbox.Caller
 	resolved, err := settings()
 	if err != nil {
-		return resolved, nil, caller, err
+		return nil, caller, err
 	}
 	machine, err := resolved.RequireMachine()
 	if err != nil {
-		return resolved, nil, caller, err
+		return nil, caller, err
 	}
 	if name == "" {
 		name = resolved.Agent
 	}
 	if name == "" && needed {
-		return resolved, nil, caller, usage(
+		return nil, caller, usage(
 			"this needs a name to act as: --name <name>, or MNEMO_AGENT in the environment")
 	}
 	if name != "" && !mailbox.IsName(name) {
-		return resolved, nil, caller, usage("%q is not a usable name. Use lower-case letters, digits and "+
+		return nil, caller, usage("%q is not a usable name. Use lower-case letters, digits and "+
 			"dashes, starting with a letter or a digit, up to 63 characters.", name)
 	}
-	return resolved, mailboxFor(resolved), mailbox.Caller{
-		Name: name, Machine: machine,
-		// The group a terminal belongs to, so @terminal reaches it.
-		Tool: "terminal", Instance: mailbox.Instance(), Via: "local", PID: os.Getpid(),
-	}, nil
+	// The group a terminal belongs to, so @terminal reaches it, from this
+	// machine or from another.
+	caller = terminalCaller(machine, name)
+	if resolved.Mode() != config.Connected {
+		caller.Via = "local"
+	}
+	office, err := officeFor(ctx, resolved, caller)
+	if err != nil {
+		return nil, caller, err
+	}
+	return office, caller, nil
 }
 
 // holding runs a command with the name claimed, and gives it back afterwards.
@@ -241,8 +294,8 @@ func holding(ctx context.Context, box *mailbox.Mailbox, caller mailbox.Caller, f
 	return fn()
 }
 
-func printPeers(out io.Writer, peers mailbox.Peers, now time.Time) error {
-	lines := []string{"mailbox on " + peers.Machine + " (local mode)"}
+func printPeers(out io.Writer, where string, peers mailbox.Peers, now time.Time) error {
+	lines := []string{where}
 	if peers.Migrated != "" {
 		lines = append(lines, "an earlier install's messages were moved to "+peers.Migrated+
 			"; the mailbox started empty")
@@ -383,7 +436,7 @@ func printMessages(out io.Writer, caller mailbox.Caller, got mailbox.Delivery, n
 // is printed as it is rather than dropped: it came from the file, and showing it
 // is how somebody finds out why it looks wrong.
 func when(stamp string, now time.Time) string {
-	at, err := time.Parse("2006-01-02T15:04:05.000Z", stamp)
+	at, err := time.Parse(mailbox.Stamp, stamp)
 	if err != nil {
 		return stamp
 	}

@@ -5,16 +5,18 @@
 // These are the rules no tool can enforce. mnemo can refuse a bad write, but it
 // cannot decide that a fact is worth keeping, and it cannot see the conversation
 // the agent is in. So the rules travel as text, and they reach an agent through
-// three channels that not every client supports:
+// channels that not every client supports:
 //
-//  1. the server's instructions field, which is base protocol and the only one
-//     that reaches a client with neither prompts nor resources;
-//  2. MCP prompts, which some clients surface;
-//  3. a snippet the user pastes into AGENTS.md or CLAUDE.md, from mnemo_guide.
+//  1. the server's instructions field, which is base protocol and reaches every
+//     client;
+//  2. the answers that deliver post, which carry the mailbox rule;
+//  3. a snippet the user pastes into AGENTS.md or CLAUDE.md, from mnemo_guide;
+//  4. the Claude Code plugin's skills, which carry copies.
 //
-// Every text is used by at least two of them, which is why they live here once
-// instead of being written out at each place that sends them. The plugin's
-// skills carry copies, and a test compares those copies to these originals.
+// mnemo registers no MCP prompts: in Claude Code the skills do that job, and the
+// other tools do not surface prompts (docs/specs/mcp.md, "No prompts"). Every
+// text lives here once instead of being written out at each place that sends it,
+// and a test compares the skills' copies to these originals.
 //
 // The texts themselves are the files in rules/, one per name. They are data, not
 // code: a person edits them without reading Go, and what ships is byte for byte

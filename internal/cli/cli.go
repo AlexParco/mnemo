@@ -1,6 +1,7 @@
-// Package cli is mnemo's commands. It is the only package that reads the
-// environment, writes to a terminal and decides what the process does; every
-// other package is given what it needs.
+// Package cli is mnemo's commands. It is the only package that writes to a
+// terminal and decides what the process does. Settings reach the other packages
+// through config, which reads the environment once; the few packages that read a
+// variable of their own are listed in docs/architecture.md.
 package cli
 
 import (
@@ -15,6 +16,7 @@ import (
 	"github.com/AlexParco/mnemo/internal/mailbox"
 	"github.com/AlexParco/mnemo/internal/mcpserver"
 	"github.com/AlexParco/mnemo/internal/memory"
+	"github.com/AlexParco/mnemo/internal/remote"
 	"github.com/AlexParco/mnemo/internal/store"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -148,6 +150,40 @@ func answerCalls(cmd *cobra.Command, resolved config.Settings) error {
 	return mcpserver.Serve(cmd.Context(), Version, call, &mcp.StdioTransport{})
 }
 
+// relayCalls is `mnemo serve` on a connected machine: the relay, over stdio.
+//
+// The tunnel is brought up before the handshake is answered, because the claim
+// on the name is made then and a claim that cannot get through leaves the name
+// free for fifteen seconds. A server that cannot be reached does not stop the
+// chat from opening: the relay still answers the handshake and the tool list,
+// and every call says the server cannot be reached until it can. A chat that
+// failed to start would say nothing at all to the agent, and the agent is the
+// one who has to tell the user.
+func relayCalls(cmd *cobra.Command, resolved config.Settings) error {
+	machine, err := resolved.RequireMachine()
+	if err != nil {
+		return err
+	}
+	tool := resolved.Tool
+	if tool == "" {
+		tool = unknownTool
+	}
+	server := connectedLink(resolved, mailbox.Caller{
+		Name: resolved.Agent, Machine: machine, Tool: tool,
+		Instance: mailbox.Instance(), Via: "remote", PID: os.Getpid(),
+	})
+	if err := server.keeper.Reach(cmd.Context()); err != nil {
+		// stderr reaches a person reading the tool's logs; the agent hears it
+		// from the first call it makes.
+		fmt.Fprintln(os.Stderr, "mnemo: "+err.Error())
+	}
+
+	relay := remote.NewRelay(server.client)
+	relay.WakeTunnel = server.wake
+	defer relay.Close()
+	return relay.Serve(cmd.Context(), &mcp.StdioTransport{})
+}
+
 // mailboxFor builds this machine's mailbox.
 //
 // Built here for the same reason the store is: choosing where the lock lives and
@@ -202,6 +238,11 @@ func serveCommand() *cobra.Command {
 			// first write is what brings a store into being.
 			if overHTTP {
 				return serveOverHTTP(cmd, resolved)
+			}
+			// Decided once, here: a chat keeps the mode it opened in, and a
+			// connected one never touches this machine's files.
+			if resolved.Mode() == config.Connected {
+				return relayCalls(cmd, resolved)
 			}
 			return answerCalls(cmd, resolved)
 		},

@@ -2,10 +2,10 @@ Breaks: starting the server brings a store into being, so a machine that has nev
 Must fail: go test ./internal/cli -run '^TestServingDoesNotCreateAStore$'
 
 diff --git a/internal/cli/cli.go b/internal/cli/cli.go
-index f799455..30f4a9b 100644
+index d0b486e..a5f3308 100644
 --- a/internal/cli/cli.go
 +++ b/internal/cli/cli.go
-@@ -178,9 +178,7 @@ func serveCommand() *cobra.Command {
+@@ -197,9 +197,7 @@ func serveCommand() *cobra.Command {
  			if _, err := resolved.RequireStore(); err != nil {
  				return err
  			}
@@ -13,6 +13,6 @@ index f799455..30f4a9b 100644
 -			// answer saying there is nothing saved yet, which is true, and the
 -			// first write is what brings a store into being.
 +			_ = os.MkdirAll(resolved.Paths.Store, 0o755)
- 			return answerCalls(cmd, resolved)
- 		},
- 	}
+ 			if overHTTP {
+ 				return serveOverHTTP(cmd, resolved)
+ 			}

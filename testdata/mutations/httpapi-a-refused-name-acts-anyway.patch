@@ -1,0 +1,15 @@
+Breaks: A chat on another machine whose heartbeat was refused can still read, send and reply under the name another chat holds — reading marks that chat's post read where it never sees it — and its identity line does not say the name was lost.
+Must fail: go test ./internal/remote -run '^TestANameRefusedOnTheServerCannotBeUsedThroughIt$' -count=1
+
+diff --git a/internal/httpapi/httpapi.go b/internal/httpapi/httpapi.go
+--- a/internal/httpapi/httpapi.go
++++ b/internal/httpapi/httpapi.go
+@@ -134,7 +134,7 @@
+ 			return nil
+ 		}
+ 		call := mcpserver.ForRequest(s.opts.Settings, s.opts.Store, s.opts.Mailbox, requester)
+-		call.ClaimRefusal = s.refusedName(r, requester)
++		_ = s.refusedName(r, requester)
+ 		return mcpserver.New(build.Version, call)
+ 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+ 

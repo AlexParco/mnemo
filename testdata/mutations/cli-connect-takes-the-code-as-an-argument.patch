@@ -1,0 +1,28 @@
+Breaks: `mnemo connect <code>` pairs with the code given as an argument, which puts a secret into the shell's history and into every process listing on the machine.
+Must fail: go test ./internal/cli -run '^TestAPairingCodeIsNeverAnArgument$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -44,7 +44,7 @@
+ 			"Without --pair it reopens what was saved. Chats opened from then on use the server; chats that " +
+ 			"are already open keep the files they started with.",
+ 		Args: func(_ *cobra.Command, args []string) error {
+-			if len(args) == 0 {
++			if len(args) <= 1 {
+ 				return nil
+ 			}
+ 			// The argument is not repeated: if it was a code, it is a secret,
+@@ -55,7 +55,11 @@
+ 				"connect --pair < code.txt. If that was a code, it is in this shell's history now: run mnemo " +
+ 				"server invite on the server for a fresh one.")
+ 		},
+-		RunE: func(cmd *cobra.Command, _ []string) error {
++		RunE: func(cmd *cobra.Command, args []string) error {
++			if len(args) == 1 {
++				cmd.SetIn(strings.NewReader(args[0] + "\n"))
++				pair = true
++			}
+ 			return connectTo(cmd, pair, sshTarget, yes)
+ 		},
+ 	}

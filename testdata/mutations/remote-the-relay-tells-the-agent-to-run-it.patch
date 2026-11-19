@@ -1,0 +1,15 @@
+Breaks: The relay hands an agent the person's wording for a revoked credential, "Run mnemo server invite", so the agent tries to pair a machine it cannot instead of telling the user.
+Must fail: go test ./internal/remote -run '^TestARevokedMachineIsToldToPairAgain$' -count=1
+
+diff --git a/internal/remote/client.go b/internal/remote/client.go
+--- a/internal/remote/client.go
++++ b/internal/remote/client.go
+@@ -281,7 +281,7 @@
+ 
+ // Error is the refusal as the relay hands it to an agent, which is not the one
+ // who can pair a machine: it is told to tell the user.
+-func (e *Unaccepted) Error() string { return e.said("Tell the user to run") }
++func (e *Unaccepted) Error() string { return e.said("Run") }
+ 
+ // ToPerson is the same refusal said to the person at a terminal, who is the one
+ // to run the commands rather than the one to pass them on. Both wordings are

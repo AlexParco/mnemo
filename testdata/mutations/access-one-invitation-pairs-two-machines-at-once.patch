@@ -1,0 +1,15 @@
+Breaks: A change to the file is made without the lock, so two machines presenting one invitation at the same moment both read it as unused and both get a credential.
+Must fail: go test ./internal/access -run '^TestOneInvitationPairsOneMachineWhenSeveralPresentItAtOnce$' -count=1
+
+diff --git a/internal/access/access.go b/internal/access/access.go
+--- a/internal/access/access.go
++++ b/internal/access/access.go
+@@ -300,7 +300,7 @@
+ // invitations nobody needs remembered any more, and writes it back atomically.
+ // Nothing is written when fn refuses.
+ func (a *Access) change(ctx context.Context, fn func(*file, time.Time) error) error {
+-	return a.locker.Hold(ctx, a.dir, func() error {
++	return func(_ context.Context, _ string, fn func() error) error { return fn() }(ctx, a.dir, func() error {
+ 		f, err := a.read()
+ 		if err != nil {
+ 			return err

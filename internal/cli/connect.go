@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/mailbox"
 	"github.com/AlexParco/mnemo/internal/remote"
+	"github.com/AlexParco/mnemo/internal/service"
 	"github.com/AlexParco/mnemo/internal/tunnel"
 	"github.com/spf13/cobra"
 )
@@ -30,35 +33,42 @@ const readyWait = 15 * time.Second
 
 func connectCommand() *cobra.Command {
 	var sshTarget string
-	var yes bool
+	var yes, pair bool
 	command := &cobra.Command{
-		Use:   "connect [code]",
+		Use:   "connect",
 		Short: "Use another machine's memory, through an SSH tunnel",
-		Long: "With a pairing code, this machine is wired to the server the code names: it asks for the SSH " +
-			"connection, opens the tunnel, checks the server answers, and only then saves anything.\n\n" +
-			"With no code it reopens what was saved. Chats opened from then on use the server; chats that " +
+		Long: "With --pair, or when nothing is saved, it reads a pairing code from stdin — it asks for one in a " +
+			"terminal, or reads the first line of a pipe — asks for the SSH connection, opens the tunnel, " +
+			"trades the code for this machine's own credential, checks the server answers, and only then saves " +
+			"anything. The code is never taken as an argument: an argument lands in the shell's history and " +
+			"in every process listing on the machine.\n\n" +
+			"Without --pair it reopens what was saved. Chats opened from then on use the server; chats that " +
 			"are already open keep the files they started with.",
-		Args: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 1 {
-				return usage("this takes one pairing code, and %d were given", len(args))
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return nil
 			}
-			return nil
+			// The argument is not repeated: if it was a code, it is a secret,
+			// and this sentence goes to a terminal.
+			return usage("mnemo connect takes no arguments, and never takes a pairing code as one: an " +
+				"argument lands in the shell's history and in every process listing. Nothing was used or " +
+				"saved. Run mnemo connect --pair and paste the code when it asks, or pipe it in: mnemo " +
+				"connect --pair < code.txt. If that was a code, it is in this shell's history now: run mnemo " +
+				"server invite on the server for a fresh one.")
 		},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			given := ""
-			if len(args) == 1 {
-				given = args[0]
-			}
-			return connectTo(cmd, given, sshTarget, yes)
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return connectTo(cmd, pair, sshTarget, yes)
 		},
 	}
+	command.Flags().BoolVar(&pair, "pair", false,
+		"pair with a server using a code from mnemo server setup or mnemo server invite, read from stdin")
 	command.Flags().StringVar(&sshTarget, "ssh", "",
 		"the SSH connection to the server: user@host, or an alias from ~/.ssh/config")
 	command.Flags().BoolVar(&yes, "yes", false, "replace a saved connection to another server without asking")
 	return command
 }
 
-func connectTo(cmd *cobra.Command, given, sshTarget string, yes bool) error {
+func connectTo(cmd *cobra.Command, pair bool, sshTarget string, yes bool) error {
 	resolved, err := settings()
 	if err != nil {
 		return err
@@ -80,26 +90,34 @@ func connectTo(cmd *cobra.Command, given, sshTarget string, yes bool) error {
 		return err
 	}
 
-	out := cmd.OutOrStdout()
 	file, err := config.Load()
 	if err != nil {
 		return err
 	}
-
-	wanted, err := connectionFor(cmd, file, given, sshTarget, machine, yes)
-	if err != nil {
-		return err
+	if !pair && len(file.Remotes) > 0 {
+		return reopen(cmd, resolved, file, sshTarget)
 	}
+	return pairWith(cmd, resolved, file, machine, sshTarget, yes)
+}
 
-	// Saved as connected only at the end. Until then it goes into the keeper
-	// through the settings in memory, so nothing on disk points at a server
-	// that has not answered.
+// reopen is the form somebody runs after a reboot, or after a disconnect: what
+// was saved, with the credential this machine already has.
+func reopen(cmd *cobra.Command, resolved config.Settings, file *config.File, sshTarget string) error {
+	saved := file.Remotes[0]
+	saved.Connected = true
+	if sshTarget != "" {
+		saved.SSH = sshTarget
+	}
+	wanted := config.Connection(saved)
 	trying := resolved
 	trying.Connection = &wanted
 	keeper := tunnel.New(trying.Paths, tunnel.Options{})
 
+	// Written before the keeper starts, because the keeper is another process
+	// and reads which connection to keep from the config file. It is put back as
+	// it was if the server does not answer through it.
 	previous := file.Remotes
-	file.Remotes = []config.Remote{remoteOf(wanted)}
+	file.Remotes = []config.Remote{saved}
 	if err := file.Save(); err != nil {
 		return err
 	}
@@ -110,51 +128,53 @@ func connectTo(cmd *cobra.Command, given, sshTarget string, yes bool) error {
 		_ = file.Save()
 	}
 
+	// A keeper already running reads the config only between ssh runs, so it
+	// would go on forwarding what it was started for — another --ssh, say — and
+	// the check below would pass through that old tunnel. Stopped, the keeper
+	// started next forwards what was just written.
+	if err := keeper.Stop(cmd.Context()); err != nil {
+		undo()
+		return fmt.Errorf("%w, then run mnemo connect again. Nothing was saved", err)
+	}
 	if err := keeper.Start(); err != nil {
 		undo()
 		return err
 	}
-	health, err := waitForServer(cmd, trying, keeper)
+	health, err := waitForServer(cmd, trying, kept{keeper}, "so nothing was saved")
 	if err != nil {
 		undo()
 		_ = keeper.Stop(cmd.Context())
 		return err
 	}
-
-	return say(out, []string{
+	return say(cmd.OutOrStdout(), []string{
 		fmt.Sprintf("Connected to %s through %s.", health.Machine, wanted.SSH),
 		"Chats opened from now on use it; restart open chats to switch them.",
 	})
 }
 
-// connectionFor works out what to connect to: from a code, or from what was
-// saved.
-func connectionFor(cmd *cobra.Command, file *config.File, given, sshTarget, machine string,
-	yes bool) (config.Connection, error) {
-	var wanted config.Connection
-	if given == "" {
-		// No code: reopen what is there. This is the form somebody runs after a
-		// reboot, or after a disconnect.
-		if len(file.Remotes) == 0 {
-			return wanted, usage("this machine has no saved connection. Run mnemo server setup on the " +
-				"machine that keeps the memory, and paste the pairing code it prints here")
-		}
-		saved := file.Remotes[0]
-		saved.Connected = true
-		if sshTarget != "" {
-			saved.SSH = sshTarget
-		}
-		return connectionOf(saved), nil
+// pairWith reads a code, opens the tunnel, and trades the code's invitation for
+// this machine's own credential.
+//
+// Nothing is written, and the keeper is not touched, until the server has paired
+// this machine: a pairing that fails leaves the machine exactly as it was — no
+// config file where there was none, the one that was there unchanged, and a
+// connection that was working still working. After that the invitation is spent,
+// and the credential it bought is the only thing that can show for it, so it is
+// kept whatever happens next.
+func pairWith(cmd *cobra.Command, resolved config.Settings, file *config.File, machine, sshTarget string,
+	yes bool) error {
+	given, err := pairingCode(cmd)
+	if err != nil {
+		return err
 	}
-
 	carried, err := readCode(given)
 	if err != nil {
-		return wanted, err
+		return err
 	}
 	// Two machines with one label would collide on every address: a message to
 	// `chat-a@laptop1` would have two places to go.
 	if carried.Machine == machine {
-		return wanted, fmt.Errorf("that pairing code is for a machine called %q, which is this machine's "+
+		return fmt.Errorf("that pairing code is for a machine called %q, which is this machine's "+
 			"own label. Give one of them another label with: mnemo config set machine <label>", machine)
 	}
 
@@ -162,71 +182,286 @@ func connectionFor(cmd *cobra.Command, file *config.File, given, sshTarget, mach
 	// is where this machine's chats have been going.
 	if len(file.Remotes) > 0 && file.Remotes[0].Machine != carried.Machine && !yes {
 		if err := confirmReplacing(cmd, file.Remotes[0].Machine, carried.Machine); err != nil {
-			return wanted, err
+			return err
 		}
 	}
 
 	target := sshTarget
 	if target == "" {
 		if target, err = askForSSH(cmd, carried.Machine); err != nil {
-			return wanted, err
+			return err
 		}
 	}
-
 	local := carried.Port
 	if !portIsFree(local) {
 		// The server's own port is the obvious choice for this end too, and
 		// when it is taken — often by another tunnel — any free one does.
 		if local, err = anyFreePort(); err != nil {
-			return wanted, err
+			return err
 		}
 	}
-	return config.Connection{
-		Machine: carried.Machine, SSH: target, ServerPort: carried.Port,
-		LocalPort: local, Token: carried.Token, Connected: true,
-	}, nil
+	// No credential yet: the pairing is how one is got.
+	wanted := config.Connection{
+		Machine: carried.Machine, SSH: target, ServerPort: carried.Port, LocalPort: local, Connected: true,
+	}
+	trying := resolved
+	trying.Connection = &wanted
+
+	// The forward is held by this command rather than by the keeper. The keeper
+	// is another process that reads which connection to keep from the config
+	// file, so pairing through it would mean writing the connection down before
+	// the server has said yes, and taking it back out when it says no — which
+	// leaves a file behind where there was none. A keeper already running is
+	// left alone for the same reason: until the pairing has happened, the
+	// connection it keeps is still this machine's connection.
+	held, err := tunnel.Hold(config.Remote(wanted))
+	if err != nil {
+		return err
+	}
+	defer held.Close()
+	paired, err := pairThrough(cmd, trying, heldOpen{held}, carried.Invitation)
+	if err != nil {
+		return err
+	}
+
+	// The invitation is spent. From here the credential is saved, whatever the
+	// check below says.
+	wanted.Token = paired.Credential
+	health, checked := waitForServer(cmd, trying, heldOpen{held}, "after the pairing")
+	// Closed before the keeper starts, so its ssh finds the port free.
+	held.Close()
+	wanted.Connected = checked == nil
+	file.Remotes = []config.Remote{config.Remote(wanted)}
+	if err := file.Save(); err != nil {
+		if checked != nil {
+			return fmt.Errorf("paired with %s, but the credential it issued could not be saved (%v), and "+
+				"the check after pairing failed too (%w). Run mnemo server invite on %s for a new code",
+				carried.Machine, err, checked, carried.Machine)
+		}
+		return fmt.Errorf("paired with %s, but the credential it issued could not be saved (%w). Run mnemo "+
+			"server invite on %s for a new code", carried.Machine, err, carried.Machine)
+	}
+	// A keeper already running reads the config only between ssh runs, so it
+	// would go on forwarding whatever it was started for. Stopped now that the
+	// config says something else, the one started next forwards this connection.
+	keeper := tunnel.New(trying.Paths, tunnel.Options{})
+	if err := keeper.Stop(cmd.Context()); err != nil {
+		return fmt.Errorf("paired with %s, and its credential is saved, but %w, then run mnemo connect",
+			carried.Machine, err)
+	}
+	if checked != nil {
+		return fmt.Errorf("paired with %s, and its credential is saved, but the server did not answer "+
+			"with it afterwards (%w). mnemo connect tries again without a new code", carried.Machine, checked)
+	}
+	if err := keeper.Start(); err != nil {
+		return err
+	}
+
+	lines := []string{fmt.Sprintf("Paired with %s as %s.", health.Machine, machine)}
+	if paired.Replaced {
+		lines = append(lines, fmt.Sprintf("%s already had a credential for %s; the old one no longer works.",
+			health.Machine, machine))
+	}
+	return say(cmd.OutOrStdout(), append(lines,
+		fmt.Sprintf("Connected to %s through %s.", health.Machine, wanted.SSH),
+		"Chats opened from now on use it; restart open chats to switch them.",
+	))
 }
 
-// waitForServer is the check that decides whether anything is saved: the tunnel
-// is up, the server is the one the code named, and it speaks the same api.
-func waitForServer(cmd *cobra.Command, trying config.Settings, keeper *tunnel.Keeper) (remote.Health, error) {
+// pairingCode reads the code from stdin: asked for in a terminal, the first line
+// of anything else, so a code can be piped in from a file. Never from an
+// argument, which every process on the machine can read.
+func pairingCode(cmd *cobra.Command) (string, error) {
+	in := cmd.InOrStdin()
+	if isTerminal(in) {
+		if _, err := fmt.Fprint(cmd.OutOrStdout(),
+			"  Pairing code from mnemo server setup or mnemo server invite: "); err != nil {
+			return "", err
+		}
+	}
+	typed, err := line(in)
+	if err != nil || typed == "" {
+		return "", usage("mnemo connect needs a pairing code, and none was given. Run mnemo server invite " +
+			"on the machine that keeps the memory, then mnemo connect --pair here and paste the code when it " +
+			"asks, or pipe it in: mnemo connect --pair < code.txt")
+	}
+	return typed, nil
+}
+
+// isTerminal is whether a reader is a terminal somebody is typing at, which is
+// when a prompt is worth printing.
+func isTerminal(in io.Reader) bool {
+	file, ok := in.(*os.File)
+	if !ok {
+		return false
+	}
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// pairThrough sends the invitation through the tunnel once it is up.
+//
+// Up means a mnemo server answers through it, asked first with a look that
+// changes nothing. ssh accepts on its end of the forward before it knows whether
+// the far end is there, and closes the connection when it is not — after the
+// request was written, so a code sent into a forward that is still coming up
+// would read as one that may have been spent though no server ever saw it.
+//
+// Only a request that never reached anything is sent again: the invitation
+// works once, so a request that may have been answered is never repeated.
+func pairThrough(cmd *cobra.Command, trying config.Settings, through forward,
+	invitation string) (remote.Paired, error) {
+	client := remote.New(*trying.Connection, mailbox.Caller{
+		Machine: trying.Machine, Tool: "terminal", Instance: mailbox.Instance(), Via: "remote", PID: os.Getpid(),
+	})
+	deadline := time.Now().Add(readyWait)
+	var last error
+	for time.Now().Before(deadline) && !through.gone() {
+		if err := service.Answers(cmd.Context(), trying.Connection.Address()); err != nil {
+			if !pause(cmd.Context()) {
+				return remote.Paired{}, fmt.Errorf("interrupted before the pairing code reached %s, so "+
+					"nothing was saved and the code was not used", trying.Connection.Machine)
+			}
+			last = err
+			continue
+		}
+		ctx, cancel := context.WithTimeout(cmd.Context(), 2*remote.HealthTimeout)
+		paired, err := client.Pair(ctx, invitation)
+		cancel()
+		if err == nil {
+			return paired, nil
+		}
+		var notSent *remote.NotSent
+		if errors.As(err, &notSent) {
+			// Never sent, so stopping here spends nothing.
+			if !pause(cmd.Context()) {
+				return paired, fmt.Errorf("interrupted before the pairing code reached %s, so nothing was "+
+					"saved and the code was not used", trying.Connection.Machine)
+			}
+			last = err
+			continue
+		}
+		var noAnswer *remote.NoAnswer
+		if errors.As(err, &noAnswer) {
+			return paired, fmt.Errorf("the pairing code reached %s, and its answer was lost on the way back "+
+				"(%s), so nothing was saved and the code may have been spent. Run mnemo connect --pair with "+
+				"it again; if %s says it was already used, run mnemo server invite there for a new one",
+				trying.Connection.Machine, noAnswer.Reason, trying.Connection.Machine)
+		}
+		// The server answered and said no: an expired or used code, a label
+		// it cannot take, another api. Waiting cannot change any of those.
+		return paired, err
+	}
+	return remote.Paired{}, tunnelNeverCameUp(trying, through, last,
+		"so nothing was saved and the code was not used")
+}
+
+// waitForServer is the check that decides whether a connection is saved as
+// connected: the tunnel is up, the server answers this machine's credential,
+// and it speaks the same api.
+func waitForServer(cmd *cobra.Command, trying config.Settings, through forward,
+	consequence string) (remote.Health, error) {
 	client := remote.New(*trying.Connection, mailbox.Caller{
 		Machine: trying.Machine, Tool: "terminal", Instance: mailbox.Instance(), Via: "remote", PID: os.Getpid(),
 	})
 
 	deadline := time.Now().Add(readyWait)
 	var last error
-	for time.Now().Before(deadline) {
+	for time.Now().Before(deadline) && !through.gone() {
 		health, err := client.Reachable(cmd.Context())
 		if err == nil {
 			return health, nil
 		}
 		last = err
-		// A refusal that waiting cannot fix: a token the server does not know,
-		// or an api it does not speak. Trying again for fifteen seconds would
-		// only delay the same answer.
+		// A refusal that waiting cannot fix: a credential the server does not
+		// know, or an api it does not speak. Trying again for fifteen seconds
+		// would only delay the same answer.
 		var notSent *remote.NotSent
 		if !errors.As(err, &notSent) {
-			return health, err
+			// Said to the person who ran connect, who is the one to pair again.
+			return health, asCommand(err)
 		}
-		time.Sleep(250 * time.Millisecond)
+		if !pause(cmd.Context()) {
+			return health, fmt.Errorf("interrupted before %s answered, %s", trying.Connection.Machine, consequence)
+		}
 	}
+	return remote.Health{}, tunnelNeverCameUp(trying, through, last, consequence)
+}
 
-	// SSH's own last words are what says whether this is a key, a host or a
-	// name — nothing mnemo could work out for itself.
-	said := lastLines(keeper.LogFile(), 10)
+// pause is the wait between two tries, and false when the person pressed
+// Ctrl-C: the command stops then, rather than trying on for the rest of
+// readyWait.
+func pause(ctx context.Context) bool {
+	timer := time.NewTimer(250 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+// tunnelNeverCameUp is the failure when nothing answered through the forward in
+// time, with ssh's own last words: they are what says whether this is a key, a
+// host or a name — nothing mnemo could work out for itself.
+//
+// Of a request that never left only its reason is given. The rest of that
+// sentence is for a chat — try again, the tunnel is being restarted — and here
+// the person is the one who ran connect, and nothing is being restarted.
+func tunnelNeverCameUp(trying config.Settings, through forward, last error, consequence string) error {
+	why := "nothing answered"
+	var notSent *remote.NotSent
+	switch {
+	case errors.As(last, &notSent):
+		why = notSent.Reason
+	case last != nil:
+		why = last.Error()
+	}
+	said := through.said()
 	if said != "" {
 		said = "\n\nWhat ssh said:\n" + said
 	}
-	return remote.Health{}, fmt.Errorf("the tunnel to %s did not come up in %s, so nothing was saved "+
-		"(%v).%s", trying.Connection.Machine, readyWait, last, said)
+	if through.gone() {
+		return fmt.Errorf("ssh exited before the tunnel to %s answered, %s (%s).%s",
+			trying.Connection.Machine, consequence, why, said)
+	}
+	return fmt.Errorf("the tunnel to %s did not come up in %s, %s (%s).%s",
+		trying.Connection.Machine, readyWait, consequence, why, said)
+}
+
+// forward is the tunnel connect waits on, and ssh's account of it.
+type forward interface {
+	// gone is whether ssh has exited for good, so that waiting on is pointless.
+	gone() bool
+	// said is the last lines ssh wrote, ready to print.
+	said() string
+}
+
+// kept is the keeper's tunnel: ssh is started again whenever it exits, and what
+// it said is in the keeper's log.
+type kept struct{ keeper *tunnel.Keeper }
+
+func (k kept) gone() bool   { return false }
+func (k kept) said() string { return lastLines(k.keeper.LogFile(), 10) }
+
+// heldOpen is a forward this command holds itself, which nothing restarts.
+type heldOpen struct{ held *tunnel.Held }
+
+func (h heldOpen) gone() bool { return h.held.Gone() }
+func (h heldOpen) said() string {
+	lines := h.held.Said(10)
+	if len(lines) == 0 {
+		return ""
+	}
+	return "    " + strings.Join(lines, "\n    ")
 }
 
 func disconnectCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "disconnect",
 		Short: "Close the tunnel and go back to this machine's own files",
-		Long: "The saved connection is kept, so mnemo connect with no code returns to it. This machine's " +
+		Long: "The saved connection is kept, so mnemo connect without --pair returns to it. This machine's " +
 			"own store and mailbox are exactly as they were: nothing is ever merged in either direction.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -254,7 +489,7 @@ func disconnectCommand() *cobra.Command {
 				return err
 			}
 			if err := tunnel.New(resolved.Paths, tunnel.Options{}).Stop(cmd.Context()); err != nil {
-				return err
+				return fmt.Errorf("%w if the tunnel is still up. mnemo is in local mode anyway", err)
 			}
 			return say(cmd.OutOrStdout(), []string{
 				"Local mode. Chats opened from now on use this machine's files; restart open chats to switch them.",
@@ -284,7 +519,8 @@ func tunnelCommand() *cobra.Command {
 }
 
 // askForSSH asks how to reach the server, because mnemo cannot know: the code
-// carries a machine label, and a label is not a host.
+// carries a machine label, and a label is not a host. It reads the line after
+// the code, so both can come down one pipe.
 func askForSSH(cmd *cobra.Command, machine string) (string, error) {
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(),
 		"  SSH connection to %s (user@host, or an alias from ~/.ssh/config): ", machine); err != nil {
@@ -309,20 +545,6 @@ func confirmReplacing(cmd *cobra.Command, from, to string) error {
 		return fmt.Errorf("nothing was changed; this machine still uses %s", from)
 	}
 	return nil
-}
-
-func remoteOf(connection config.Connection) config.Remote {
-	return config.Remote{
-		Machine: connection.Machine, SSH: connection.SSH, ServerPort: connection.ServerPort,
-		LocalPort: connection.LocalPort, Token: connection.Token, Connected: connection.Connected,
-	}
-}
-
-func connectionOf(saved config.Remote) config.Connection {
-	return config.Connection{
-		Machine: saved.Machine, SSH: saved.SSH, ServerPort: saved.ServerPort,
-		LocalPort: saved.LocalPort, Token: saved.Token, Connected: saved.Connected,
-	}
 }
 
 func portIsFree(port int) bool {

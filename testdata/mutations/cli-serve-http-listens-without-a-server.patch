@@ -1,0 +1,15 @@
+Breaks: The server starts with no server configured, on whatever port that leaves it with, so a machine that never ran mnemo server setup serves the user's memory to anything that finds the port.
+Must fail: go test ./internal/cli -run '^TestServingOverHTTPWithoutAServerRefuses$' -count=1
+
+diff --git a/internal/httpapi/httpapi.go b/internal/httpapi/httpapi.go
+--- a/internal/httpapi/httpapi.go
++++ b/internal/httpapi/httpapi.go
+@@ -53,7 +53,7 @@
+ 
+ // New checks that there is a server to run and prepares it.
+ func New(opts Options) (*Server, error) {
+-	if !opts.Settings.Server.Set() {
++	if false {
+ 		return nil, ErrNoServer
+ 	}
+ 	return &Server{opts: opts, access: access.New(opts.Settings.Paths.Access,

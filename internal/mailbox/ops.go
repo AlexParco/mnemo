@@ -462,7 +462,7 @@ func (m *Mailbox) prune(state *State, messages []Message, now time.Time) ([]Mess
 	kept := make([]Message, 0, len(messages))
 	dropped := 0
 	for _, message := range messages {
-		sent, err := time.Parse("2006-01-02T15:04:05.000Z", message.TS)
+		sent, err := time.Parse(Stamp, message.TS)
 		if err != nil || sent.After(cutoff) {
 			kept = append(kept, message)
 			continue

@@ -2,10 +2,9 @@ Breaks: The watcher marks the post read as it announces it, so mailbox_read find
 Must fail: go test ./internal/cli -run '^TestWatchAnnouncesWithoutTouchingAnything$' -count=1
 
 diff --git a/internal/cli/watch.go b/internal/cli/watch.go
-index a61b22c..e35b78b 100644
 --- a/internal/cli/watch.go
 +++ b/internal/cli/watch.go
-@@ -4,6 +4,7 @@ import (
+@@ -4,6 +4,7 @@
  	"context"
  	"fmt"
  	"io"
@@ -13,23 +12,16 @@ index a61b22c..e35b78b 100644
  	"strings"
  	"time"
  
-@@ -66,7 +67,6 @@ func watch(ctx context.Context, resolved config.Settings, tool string, out, errO
- 	if resolved.Agent == "" || resolved.Machine == "" {
- 		return nil
+@@ -123,7 +124,11 @@
+ func peekerFor(ctx context.Context, resolved config.Settings, address string) func(after int) (int, []mailbox.Message, error) {
+ 	if resolved.Mode() != config.Connected {
+ 		box := mailboxFor(resolved)
+-		return func(after int) (int, []mailbox.Message, error) { return box.Peek(address, after) }
++		return func(after int) (int, []mailbox.Message, error) {
++			got, err := box.Read(ctx, mailbox.Caller{Name: resolved.Agent, Machine: resolved.Machine,
++				Tool: "claude", Instance: mailbox.Instance(), Via: "local", PID: os.Getpid()})
++			return after, got.Messages, err
++		}
  	}
--	address := resolved.Agent + "@" + resolved.Machine
- 	box := mailboxFor(resolved)
- 
- 	// The tool is accepted because the plugin passes it and the flag is part of
-@@ -81,7 +81,10 @@ func watch(ctx context.Context, resolved config.Settings, tool string, out, errO
- 	defer ticker.Stop()
- 
- 	for {
--		top, waiting, err := box.Peek(address, announced)
-+		got, err := box.Read(ctx, mailbox.Caller{Name: resolved.Agent, Machine: resolved.Machine,
-+			Tool: tool, Instance: mailbox.Instance(), Via: "local", PID: os.Getpid()})
-+		waiting := got.Messages
-+		top := announced
- 		switch {
- 		case err != nil:
- 			// Reported once per distinct error, not every two seconds for as
+ 	// The watcher is not a caller of the mailbox: it records nobody and claims
+ 	// nothing, so it gives no name, and the server's peek is asked by address.

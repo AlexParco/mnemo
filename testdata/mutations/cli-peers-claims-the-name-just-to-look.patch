@@ -2,24 +2,23 @@ Breaks: Looking is refused. 'mnemo peers' claims the name before it reads, so so
 Must fail: go test ./internal/cli -run '^TestATerminalCommandWillNotTakeAnOpenChatsName$' -count=1
 
 diff --git a/internal/cli/mailbox.go b/internal/cli/mailbox.go
-index 04d1c1a..692b674 100644
 --- a/internal/cli/mailbox.go
 +++ b/internal/cli/mailbox.go
-@@ -49,11 +49,13 @@ func peersCommand() *cobra.Command {
- 			if err != nil {
+@@ -50,11 +50,13 @@
  				return err
  			}
--			peers, err := box.List(cmd.Context(), caller)
+ 			defer office.close()
+-			peers, err := office.peers(cmd.Context(), caller)
 -			if err != nil {
 -				return asCommand(err)
 -			}
--			return printPeers(cmd.OutOrStdout(), peers, time.Now())
-+			return holding(cmd.Context(), box, caller, func() error {
-+				peers, err := box.List(cmd.Context(), caller)
+-			return printPeers(cmd.OutOrStdout(), office.where(peers.Machine), peers, time.Now())
++			return office.holding(cmd.Context(), caller, func() error {
++				peers, err := office.peers(cmd.Context(), caller)
 +				if err != nil {
 +					return asCommand(err)
 +				}
-+				return printPeers(cmd.OutOrStdout(), peers, time.Now())
++				return printPeers(cmd.OutOrStdout(), office.where(peers.Machine), peers, time.Now())
 +			})
  		},
  	}

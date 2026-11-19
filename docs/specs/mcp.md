@@ -1,7 +1,6 @@
 # MCP surface
 
-What an agent sees: the server's identity and instructions, the tools, the prompts and the rule
-texts. Every text an agent reads is part of the contract, so the tool descriptions and output shapes
+What an agent sees: the server's identity and instructions, the tools and the rule texts. Every text an agent reads is part of the contract, so the tool descriptions and output shapes
 are written out here word for word. The rule texts are files of their own, for the reason given in
 [Rule texts](#rule-texts): there is exactly one original of each text, and nothing restates it.
 
@@ -553,8 +552,8 @@ Description:
 
 > Return mnemo's usage criterion as markdown, for the user to paste into their agent's rules file
 > (AGENTS.md, CLAUDE.md). Use it when the user is setting mnemo up, or when they ask how their agent
-> should use it. Tools that surface MCP prompts already get these rules that way; this is for the
-> ones that do not.
+> should use it. Claude Code already gets these rules from mnemo's plugin skills; this is for the
+> tools that do not.
 
 `target`: "Which rules file the snippet is destined for. Only changes the wording of the
 instruction, not the rules."
@@ -719,19 +718,14 @@ the answer to the question the warning raises.
 A chat with no name at all is told that instead: `You have no mailbox name, so you cannot send or
 receive. Open this chat with: mnemo run <tool> --name <name>`.
 
-## Prompts
+## No prompts
 
-Four prompts. Claude Code surfaces them; Codex and opencode do not, which is why the
-rules also travel in the instructions, the descriptions and `mnemo_guide`.
-
-| Prompt | Arguments | Text |
-|---|---|---|
-| `save_context` | `project` | the save steps, then the save criterion, the pending criterion and the machine rule |
-| `load_context` | `project` | load, print the card verbatim, do not guess a slug, then the machine rule |
-| `mem` | `project`, `note` | sync, write one memory, commit with `mem(<slug>): <summary>`, then the save criterion |
-| `sync_memory` | none | sync, resolve, continue or abort, then the conflict rule |
-
-Each prompt is assembled from the rule texts below, in the order its row gives.
+mnemo registers no MCP prompts. Claude Code is the only one of the three tools that surfaces them,
+and in Claude Code the plugin's skills already do that job: `/mnemo:save-context`,
+`/mnemo:load-context`, `/mnemo:mem` and the others carry the same steps and copies of the same rule
+texts. Prompts would be a second copy of the skills in the one tool that has both, and nothing in
+Codex or opencode. There, the rules travel in the instructions, the tool descriptions, the answers
+that deliver post, and `mnemo_guide`.
 
 ## Rule texts
 
@@ -748,10 +742,10 @@ a delivery rather than only in a description listed once when a chat connects.
 | Name | Where it is read |
 |---|---|
 | `SERVER_INSTRUCTIONS` | the server's `instructions`, on every connection |
-| `SAVE_CRITERION` | `save_context` and `mem` prompts, the guide, two skills |
-| `PENDING_CRITERION` | the `save_context` prompt, the guide, one skill |
-| `MACHINE_RULE` | the `save_context` and `load_context` prompts, the guide, two skills |
-| `CONFLICT_RULE` | the `sync_memory` prompt, the guide, one skill |
+| `SAVE_CRITERION` | the guide, two skills |
+| `PENDING_CRITERION` | the guide, one skill |
+| `MACHINE_RULE` | the guide, two skills |
+| `CONFLICT_RULE` | the guide, one skill |
 | `CONFIRM_NOTE` | the response of every two-phase tool, and `CONFIRMATION_RULE` |
 | `CONFIRMATION_RULE` | the guide |
 | `MAILBOX_RULE` | the guide, and the result of `mailbox_read` and `mailbox_wait` when they deliver |

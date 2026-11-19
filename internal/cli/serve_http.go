@@ -20,8 +20,8 @@ import (
 //
 // It is started by the service rather than by a person, which is why everything
 // it needs comes from the config file: a service has none of the user's shell
-// environment, so a port or a token in a variable would work when a person ran
-// it and fail when the machine did.
+// environment, so a port in a variable would work when a person ran it and fail
+// when the machine did.
 
 // shutdownGrace is how long a request in flight is given when the server is
 // asked to stop. A wait can be holding for the best part of a minute, and

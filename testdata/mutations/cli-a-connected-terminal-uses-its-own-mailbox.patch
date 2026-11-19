@@ -1,0 +1,15 @@
+Breaks: mnemo send, reply, read and peers on a connected machine act on that machine's own mailbox, so a message sent to another laptop never leaves this one and its answer never arrives.
+Must fail: go test ./internal/cli -run '^TestTheTerminalCommandsReachAnotherMachineThroughTheServer$' -count=1
+
+diff --git a/internal/cli/postoffice.go b/internal/cli/postoffice.go
+--- a/internal/cli/postoffice.go
++++ b/internal/cli/postoffice.go
+@@ -40,7 +40,7 @@
+ // and the api number checked — so that a command that cannot work says why
+ // before it has claimed anything.
+ func officeFor(ctx context.Context, resolved config.Settings, caller mailbox.Caller) (postOffice, error) {
+-	if resolved.Mode() != config.Connected {
++	if true || resolved.Mode() != config.Connected {
+ 		return localOffice{box: mailboxFor(resolved)}, nil
+ 	}
+ 	server := connectedLink(resolved, caller)

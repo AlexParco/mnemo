@@ -1,0 +1,15 @@
+Breaks: The hook on a connected machine looks for post in that machine's own mailbox, so a busy chat is never told about messages waiting for it on the server.
+Must fail: go test ./internal/cli -run '^TestTheHookTellsAConnectedChatAboutTheServersPost$' -count=1
+
+diff --git a/internal/cli/hook.go b/internal/cli/hook.go
+--- a/internal/cli/hook.go
++++ b/internal/cli/hook.go
+@@ -243,7 +243,7 @@
+ 	if resolved.Agent != "" && resolved.Machine != "" {
+ 		address = resolved.Agent + "@" + resolved.Machine
+ 	}
+-	if resolved.Mode() != config.Connected {
++	if true || resolved.Mode() != config.Connected {
+ 		var waiting []mailbox.Message
+ 		if address != "" {
+ 			_, waiting, _ = mailboxFor(resolved).Peek(address, 0)

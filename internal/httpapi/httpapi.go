@@ -1,15 +1,15 @@
 // Package httpapi is how one machine's mnemo becomes reachable from another: the
-// HTTP interface a server answers on, behind a token, on loopback only.
+// HTTP interface a server answers on, behind a credential per client machine, on
+// loopback only.
 //
 // Nothing here is reachable from a network. The server listens on 127.0.0.1 and
-// another machine arrives through an SSH tunnel, which is what makes the token
-// the only secret that has to be carried: there is no port on the internet to
-// find, and a page in a browser aimed at 127.0.0.1 does not have the token.
+// another machine arrives through an SSH tunnel, which is what makes its
+// credential the only secret it has to carry: there is no port on the internet
+// to find, and a page in a browser aimed at 127.0.0.1 has no credential.
 package httpapi
 
 import (
-	"crypto/sha256"
-	"crypto/subtle"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/AlexParco/mnemo/internal/access"
 	"github.com/AlexParco/mnemo/internal/build"
 	"github.com/AlexParco/mnemo/internal/config"
 	"github.com/AlexParco/mnemo/internal/mailbox"
@@ -40,15 +41,13 @@ type Options struct {
 // Server is the HTTP interface. Build it with New and serve its Handler.
 type Server struct {
 	opts Options
-	// digest is the SHA-256 of the real token, computed once. Every request is
-	// compared against this rather than against the token itself, so that two
-	// values of different lengths still take the same time to reject.
-	digest [sha256.Size]byte
+	// access is who may use this server. It holds no credential in memory: it
+	// reads its file on every request, so a revoke applies to the next one.
+	access *access.Access
 }
 
-// ErrNoServer is what starting without a server section gives: a port with no
-// token cannot answer a request, and a token with no port has nothing to listen
-// on, so neither half is enough.
+// ErrNoServer is what starting without a server section gives: there is no port
+// to listen on.
 var ErrNoServer = errors.New("this machine has no server configured, so there is nothing to serve. " +
 	"Set one up with: mnemo server setup")
 
@@ -57,7 +56,8 @@ func New(opts Options) (*Server, error) {
 	if !opts.Settings.Server.Set() {
 		return nil, ErrNoServer
 	}
-	return &Server{opts: opts, digest: sha256.Sum256([]byte(opts.Settings.Server.Token))}, nil
+	return &Server{opts: opts, access: access.New(opts.Settings.Paths.Access,
+		access.Options{Locks: opts.Settings.Paths.Locks})}, nil
 }
 
 // Address is where it listens: loopback and nothing else. There is no option to
@@ -67,11 +67,12 @@ func (s *Server) Address() string {
 	return fmt.Sprintf("127.0.0.1:%d", s.opts.Settings.Server.Port)
 }
 
-// Handler is everything the server answers, token check included.
+// Handler is everything the server answers, credential check included.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", s.mcp())
 	mux.HandleFunc("/v1/health", only(http.MethodGet, s.health))
+	mux.HandleFunc("/v1/store/head", only(http.MethodGet, s.head))
 	mux.HandleFunc("/v1/mailbox/heartbeat", only(http.MethodPost, s.heartbeat))
 	mux.HandleFunc("/v1/mailbox/release", only(http.MethodPost, s.release))
 	mux.HandleFunc("/v1/mailbox/holder", only(http.MethodGet, s.holder))
@@ -81,32 +82,92 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "no such path: "+r.URL.Path)
 	})
-	return s.authorised(mux)
+	checked := s.authorised(mux)
+	// Pairing is the one request without a credential: the invitation it
+	// carries is what it presents, and the pairing itself checks it.
+	pairing := only(http.MethodPost, s.pair)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/pair" {
+			pairing(w, r)
+			return
+		}
+		checked.ServeHTTP(w, r)
+	})
 }
 
-// authorised is the token check, and it runs before anything else reads a body.
+// unknownCredential is the 401's sentence. It names no machine and nothing of
+// the server's: whoever is reading it has not shown they may know anything.
+const unknownCredential = "this server does not know that credential: it was never issued, or it was " +
+	"revoked. Run mnemo server invite on the server, and mnemo connect --pair on this machine."
+
+// machineKey is where the credential's machine travels with a request.
+type machineKey struct{}
+
+// paired is the machine whose credential the request carried.
+func paired(r *http.Request) string {
+	machine, _ := r.Context().Value(machineKey{}).(string)
+	return machine
+}
+
+// authorised is the credential check, and it runs before anything else reads a
+// body.
 //
 // An unauthenticated request must not be able to make the server allocate, parse
 // or touch the store. It also must not be able to learn anything from how long
-// the refusal took: both tokens are hashed and the hashes compared in constant
-// time, so neither the length nor the content of the real one leaks.
+// the refusal took: the presented credential is hashed and compared with every
+// stored hash in constant time, so neither the length nor the content of any
+// real one leaks. The file is read here, per request, so a revoke is never
+// waiting for a restart.
+//
+// The machine is the credential's. A request that names another one is refused
+// rather than believed: identity decides whose pending work and whose post is
+// whose, and a header is only a claim.
 func (s *Server) authorised(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		presented, ok := bearer(r.Header.Get("Authorization"))
 		if !ok {
-			unauthorised(w, "this server needs a bearer token")
+			unauthorised(w, unknownCredential)
 			return
 		}
-		got := sha256.Sum256([]byte(presented))
-		if subtle.ConstantTimeCompare(got[:], s.digest[:]) != 1 {
-			unauthorised(w, "that token is not this server's")
+		machine, known, err := s.access.Machine(presented)
+		if err != nil {
+			// Never an open door: a file that cannot be read lets nobody in.
+			fail(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		next.ServeHTTP(w, r)
+		if !known {
+			unauthorised(w, unknownCredential)
+			return
+		}
+		if claimed := strings.TrimSpace(r.Header.Get("X-Mnemo-Machine")); claimed != "" && claimed != machine {
+			fail(w, http.StatusForbidden, notThisMachine(machine, claimed))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), machineKey{}, machine)))
 	})
 }
 
-// bearer is the token out of an Authorization header, and whether there was one.
+// notThisMachine is the 403 for a request that names a machine its credential
+// was not issued to.
+func notThisMachine(issued, claimed string) string {
+	return fmt.Sprintf("this credential was issued to %s, and this request says it comes from %s. A "+
+		"credential belongs to one machine: if this machine's label changed, pair it again with mnemo "+
+		"server invite on the server and mnemo connect --pair here.", issued, claimed)
+}
+
+// ownAddress refuses an address on another machine than the caller's: a client
+// looks at its own post, and a machine's post is that machine's to read.
+func ownAddress(w http.ResponseWriter, r *http.Request, address string) bool {
+	machine := paired(r)
+	if at := strings.LastIndex(address, "@"); at < 0 || address[at+1:] != machine {
+		fail(w, http.StatusForbidden, fmt.Sprintf("%s is not an address on %s, the machine this "+
+			"credential was issued to", address, machine))
+		return false
+	}
+	return true
+}
+
+// bearer is the credential out of an Authorization header, and whether there was one.
 func bearer(header string) (string, bool) {
 	// The scheme is case-insensitive in the HTTP specification, and a client
 	// that sends `bearer` is not wrong.
@@ -123,7 +184,7 @@ func bearer(header string) (string, bool) {
 // Stateless, with JSON responses, so there is no session to lose: a server that
 // restarts does not break a chat that is open on another machine, and the client
 // does not have to carry a session id it would have to renew. The SDK's
-// protection against DNS rebinding stays on; the token covers the rest.
+// protection against DNS rebinding stays on; the credentials cover the rest.
 func (s *Server) mcp() http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		requester, err := requesterFrom(r)
@@ -133,8 +194,9 @@ func (s *Server) mcp() http.Handler {
 			// the same shape as every other error here.
 			return nil
 		}
-		return mcpserver.New(build.Version, mcpserver.ForRequest(
-			s.opts.Settings, s.opts.Store, s.opts.Mailbox, requester))
+		call := mcpserver.ForRequest(s.opts.Settings, s.opts.Store, s.opts.Mailbox, requester)
+		call.ClaimRefusal = s.refusedName(r, requester)
+		return mcpserver.New(build.Version, call)
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +211,32 @@ func (s *Server) mcp() http.Handler {
 		}
 		handler.ServeHTTP(w, r)
 	})
+}
+
+// refusedName is why the caller does not hold the name it gives, when another
+// live instance does, and the empty string otherwise.
+//
+// A stdio chat learns this from its own claim at startup. A chat on another
+// machine claimed with a heartbeat, which a request does not carry, so every
+// request asks again: without it a relay whose heartbeat was refused could still
+// read the post of the chat that has the name, marking it read where that chat
+// would never see it. Carried into the call, it is what refuses the mailbox tools
+// and what the identity line warns with — the same sentence the claim was
+// refused with.
+func (s *Server) refusedName(r *http.Request, requester mcpserver.Requester) string {
+	if requester.Agent == "" || s.opts.Mailbox == nil {
+		return ""
+	}
+	err := s.opts.Mailbox.HeldByAnother(r.Context(), mailbox.Caller{
+		Name: requester.Agent, Machine: requester.Machine, Tool: requester.Tool,
+		Instance: requester.Instance, Via: "remote",
+	})
+	// Only a refusal is carried. A lock that timed out is this one moment
+	// failing, and the operation itself will say so if it matters.
+	if err != nil && mailbox.IsRefusal(err) {
+		return err.Error()
+	}
+	return ""
 }
 
 // requesterFrom reads who is asking out of the headers.
@@ -207,6 +295,10 @@ func (s *Server) heartbeat(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &asked) {
 		return
 	}
+	if asked.Machine != paired(r) {
+		fail(w, http.StatusForbidden, notThisMachine(paired(r), asked.Machine))
+		return
+	}
 	caller := mailbox.Caller{
 		Name: asked.Agent, Machine: asked.Machine, Tool: asked.Tool,
 		Instance: asked.Instance, Via: "remote", PID: asked.PID,
@@ -242,8 +334,11 @@ func (s *Server) release(w http.ResponseWriter, r *http.Request) {
 	}
 	// Releasing something that was never held is not an error: a client that
 	// crashed and came back has nothing to give up, and saying so would make it
-	// report a problem it cannot do anything about.
-	if err := s.opts.Mailbox.ReleaseInstance(r.Context(), asked.Instance); err != nil {
+	// report a problem it cannot do anything about. Only a name on the machine
+	// the credential was issued to is given back, as with every other endpoint
+	// here: an instance is not a secret, and another machine's credential must
+	// not free a name it does not hold.
+	if err := s.opts.Mailbox.ReleaseInstance(r.Context(), paired(r), asked.Instance); err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -254,6 +349,9 @@ func (s *Server) holder(w http.ResponseWriter, r *http.Request) {
 	address := strings.TrimSpace(r.URL.Query().Get("address"))
 	if address == "" {
 		fail(w, http.StatusBadRequest, "address is required")
+		return
+	}
+	if !ownAddress(w, r, address) {
 		return
 	}
 	occupant, live, err := s.opts.Mailbox.Occupied(r.Context(), address)
@@ -280,6 +378,9 @@ func (s *Server) unread(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "address is required")
 		return
 	}
+	if !ownAddress(w, r, address) {
+		return
+	}
 	after := 0
 	if raw := strings.TrimSpace(query.Get("after")); raw != "" {
 		parsed, err := strconv.Atoi(raw)
@@ -298,6 +399,56 @@ func (s *Server) unread(w http.ResponseWriter, r *http.Request) {
 		waiting = []mailbox.Message{}
 	}
 	send(w, http.StatusOK, map[string]any{"last_seq": top, "messages": waiting})
+}
+
+// head is the store's current commit, for the save reminder on a connected
+// machine: the store its chats save to is this one, so a save made through here
+// is the one that has to reset its count.
+func (s *Server) head(w http.ResponseWriter, _ *http.Request) {
+	send(w, http.StatusOK, map[string]string{"head": store.Head(s.opts.Settings.Paths.Store)})
+}
+
+// pair trades an invitation for a credential bound to the caller's machine.
+//
+// The checks that are not about the invitation come first, so a client that
+// cannot work with this server, or whose label cannot be a client's, does not
+// spend its invitation finding out.
+func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
+	var asked struct {
+		Invitation string `json:"invitation"`
+		Machine    string `json:"machine"`
+		API        int    `json:"api"`
+	}
+	if !decode(w, r, &asked) {
+		return
+	}
+	if strings.TrimSpace(asked.Invitation) == "" {
+		fail(w, http.StatusBadRequest, "invitation is required: it is what a pairing code carries")
+		return
+	}
+	if asked.API != build.API {
+		fail(w, http.StatusConflict, fmt.Sprintf("this server speaks api %d and that client speaks api %d, "+
+			"so they cannot understand each other. Run mnemo update on whichever of the two is older — the "+
+			"server is mnemo %s. The pairing code was not used.", build.API, asked.API, build.Version))
+		return
+	}
+	done, err := s.access.Pair(r.Context(), strings.TrimSpace(asked.Invitation), asked.Machine,
+		s.opts.Settings.Machine)
+	var refusal *access.Refusal
+	switch {
+	case err == nil:
+		send(w, http.StatusOK, map[string]any{
+			"credential": done.Credential, "machine": s.opts.Settings.Machine, "replaced": done.Replaced,
+		})
+	case !errors.As(err, &refusal):
+		fail(w, http.StatusInternalServerError, err.Error())
+	case refusal.Kind == access.BadInvitation:
+		fail(w, http.StatusForbidden, refusal.Message)
+	case refusal.Kind == access.ServerLabel:
+		fail(w, http.StatusConflict, refusal.Message)
+	default:
+		fail(w, http.StatusBadRequest, refusal.Message)
+	}
 }
 
 // only answers one method and says which, so a client that used the wrong one
@@ -345,9 +496,9 @@ func fail(w http.ResponseWriter, status int, message string) {
 }
 
 func unauthorised(w http.ResponseWriter, message string) {
-	// The header is what tells a client it is a token that is missing or wrong
-	// rather than the path, which is the difference between retrying and
-	// asking the user to connect again.
+	// The header is what tells a client it is a credential that is missing or
+	// unknown rather than the path, which is the difference between retrying
+	// and asking the user to pair again.
 	w.Header().Set("WWW-Authenticate", `Bearer realm="mnemo"`)
 	fail(w, http.StatusUnauthorized, message)
 }

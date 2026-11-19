@@ -17,17 +17,26 @@ import (
 //
 // It is a type of its own because the tunnel is plainly up — something answered
 // on the forwarded port — so Reach must stop instead of restarting ssh. The
-// usual cause is a rotated token, and no amount of reconnecting fixes that.
+// usual cause is a credential the server no longer knows, and no amount of
+// reconnecting fixes that.
 type Answered struct {
-	Status int
+	// Machine is the server's label, which the sentence names as the place to
+	// run the fix.
+	Machine string
+	Status  int
 }
 
 func (a *Answered) Error() string {
-	if a.Status == http.StatusUnauthorized {
-		return "the server refused this machine's token (401), which usually means it was rotated. " +
-			"Get a new pairing code with mnemo server rotate on the server, and paste it here with mnemo connect <code>"
+	server := a.Machine
+	if server == "" {
+		server = "the server"
 	}
-	return fmt.Sprintf("the server answered %d instead of 200", a.Status)
+	if a.Status == http.StatusUnauthorized {
+		return fmt.Sprintf("the server on %s does not accept this machine's credential (it was revoked, or "+
+			"this label was paired again). Run mnemo server invite on %s, then mnemo connect --pair on this "+
+			"machine.", server, server)
+	}
+	return fmt.Sprintf("the server on %s answered %d instead of 200", server, a.Status)
 }
 
 // Reach makes sure the server can be reached, and brings the tunnel up when it
@@ -127,7 +136,7 @@ func ask(ctx context.Context, remote config.Remote) error {
 	// every couple of seconds on a machine that is working.
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	if response.StatusCode != http.StatusOK {
-		return &Answered{Status: response.StatusCode}
+		return &Answered{Machine: remote.Machine, Status: response.StatusCode}
 	}
 	return nil
 }

@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AlexParco/mnemo/internal/remote"
 )
 
 // mailboxEnv is a machine whose mailbox is in a directory of its own, so a test
@@ -144,6 +147,29 @@ func TestARefusalFromATerminalNamesCommandsAndNotTools(t *testing.T) {
 	}
 	if !strings.Contains(out, "mnemo peers") || strings.Contains(out, "mailbox_peers") {
 		t.Errorf("the warning reads:\n%s", out)
+	}
+}
+
+// A command whose request reached the server and lost its answer is told so in
+// words a person can act on: no tool they cannot run, and a way to look before
+// doing it again, which could send the same message twice.
+func TestANoAnswerIsSaidToThePerson(t *testing.T) {
+	lost := &remote.NoAnswer{Machine: "vps", Reason: "it did not answer in time"}
+	if !strings.Contains(lost.Error(), "mnemo_status") {
+		t.Fatalf("the agent's wording is not what this test assumes: %v", lost)
+	}
+	said := asCommand(lost)
+	for _, want := range []string{"The connection to the server on vps dropped", "it did not answer in time",
+		"may or may not have taken effect", "mnemo peers before running it again", "UNREAD"} {
+		if !strings.Contains(said.Error(), want) {
+			t.Errorf("printed into a terminal, it does not say %q:\n%v", want, said)
+		}
+	}
+	if strings.Contains(said.Error(), "mnemo_") {
+		t.Errorf("printed into a terminal, it names a tool nobody there can call:\n%v", said)
+	}
+	if !errors.Is(said, lost) {
+		t.Errorf("printed into a terminal, it is no longer the refusal it was: %T", said)
 	}
 }
 

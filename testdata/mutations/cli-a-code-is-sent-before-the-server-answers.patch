@@ -1,0 +1,15 @@
+Breaks: A pairing code is sent as soon as the forward exists, before anything has answered through it as mnemo: ssh accepts on its end and closes the connection when the far end is not there yet, so the code reads as one that may have been spent though no server saw it, and a far end that is not mnemo is sent the code.
+Must fail: go test ./internal/cli -run '^(TestAPairingWaitsForTheServerBeforeSendingTheCode|TestAPairingNeverSendsTheCodeToSomethingThatIsNotMnemo)$' -count=1
+
+diff --git a/internal/cli/connect.go b/internal/cli/connect.go
+--- a/internal/cli/connect.go
++++ b/internal/cli/connect.go
+@@ -317,7 +317,7 @@
+ 	deadline := time.Now().Add(readyWait)
+ 	var last error
+ 	for time.Now().Before(deadline) && !through.gone() {
+-		if err := service.Answers(cmd.Context(), trying.Connection.Address()); err != nil {
++		if err := service.Answers(cmd.Context(), trying.Connection.Address()); err != nil && false {
+ 			if !pause(cmd.Context()) {
+ 				return remote.Paired{}, fmt.Errorf("interrupted before the pairing code reached %s, so "+
+ 					"nothing was saved and the code was not used", trying.Connection.Machine)
