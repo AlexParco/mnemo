@@ -3,6 +3,7 @@ package memory
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // pending.md is free-form by contract: the card renders whatever sections exist.
@@ -135,5 +136,29 @@ func TestSplitStamp(t *testing.T) {
 				t.Errorf("SplitStamp(%q) = (%q, %q), want (%q, %q)", c.in, text, machine, c.wantText, c.wantMachine)
 			}
 		})
+	}
+}
+
+// The stamp is found on the whole line. Cutting the line first lost the stamp of
+// a long item, which then read as free work on every machine and was counted as
+// this machine's in mnemo_status.
+func TestALongItemKeepsItsStamp(t *testing.T) {
+	long := strings.Repeat("rotate the staging certificate and ", 4) + "tell the team"
+	sections := ParsePending("## Next\n\n- [ ] " + long + " [@Other Box] then close it\n- [ ] short [@laptop] one\n")
+	items := sections[0].Items
+
+	text, machine := SplitStamp(items[0].Text)
+	if machine != "other-box" {
+		t.Errorf("the long item's machine is %q, want other-box: its text is %q", machine, items[0].Text)
+	}
+	if utf8.RuneCountInString(text) > MaxItemLen {
+		t.Errorf("the text without its stamp is %d code points, want at most %d", utf8.RuneCountInString(text), MaxItemLen)
+	}
+	if !strings.HasPrefix(text, "rotate the staging certificate") {
+		t.Errorf("the text is %q, want the item's own words", text)
+	}
+	// A text that fits is kept as written, stamp and all, where it was written.
+	if items[1].Text != "short [@laptop] one" {
+		t.Errorf("a short item reads %q, want it as written", items[1].Text)
 	}
 }

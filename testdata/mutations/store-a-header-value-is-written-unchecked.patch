@@ -1,0 +1,15 @@
+Breaks: line breaks in header values and commas or brackets in list items are written as they come, so a name closes the header, an author adds keys and a tag becomes two.
+Must fail: go test ./internal/store -run '^TestAFieldThatWouldNotReadBackIsRefused$'
+
+diff --git a/internal/store/write.go b/internal/store/write.go
+--- a/internal/store/write.go
++++ b/internal/store/write.go
+@@ -138,7 +138,7 @@
+ // what follows would be read as more header: `---` closes the header, and
+ // `projects: [x]` retags the memory past the check that the project exists.
+ func refuseBadValue(key, value string) error {
+-	if strings.ContainsAny(value, "\r\n") {
++	if false && strings.ContainsAny(value, "\r\n") {
+ 		return refuse("`%s` cannot contain a line break: it is written as one line of the file's header, and "+
+ 			"what follows the break would be read as more header. Nothing was written.", key)
+ 	}

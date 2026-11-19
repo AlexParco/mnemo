@@ -67,20 +67,6 @@ func (f Fields) List(key string) []string {
 	return v.AsList()
 }
 
-// Display returns a key for showing on the card: the fallback when the key is
-// missing, a list joined with commas, and otherwise the scalar as written. A key
-// that is present but empty stays empty, which is not what Str would give.
-func (f Fields) Display(key, fallback string) string {
-	v, ok := f[key]
-	if !ok {
-		return fallback
-	}
-	if v.isList {
-		return strings.Join(v.list, ", ")
-	}
-	return v.scalar
-}
-
 var (
 	keyLine   = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$`)
 	listValue = regexp.MustCompile(`^\[(.*)\]$`)
@@ -159,8 +145,9 @@ func (d Doc) Render() string {
 	return "---" + d.FM + "\n---" + d.Body
 }
 
-// SetField replaces one key's line, keeping its indentation, its line ending and
-// every other byte of the document, and appends the key when it is not there.
+// SetField replaces one key's line — the last one, which is the line the parser
+// reads — keeping its indentation, its line ending and every other byte of the
+// document, and appends the key when it is not there.
 // That is what lets a rename rewrite `projects:` without reflowing the note's
 // prose. A document with no block gets one, in the body's line ending.
 func (d Doc) SetField(key string, value Value) Doc {
@@ -183,9 +170,15 @@ func (d Doc) SetField(key string, value Value) Doc {
 	// The value runs to the end of the line but not over a \r, so a CRLF file
 	// keeps its ending. No $ anchor: in multi-line mode it would need a \n right
 	// after the value, which a \r is not.
+	//
+	// A key written twice, which a merge of two machines' edits can produce, is
+	// read with its last value, so the last line is the one rewritten. Rewriting
+	// the first would change a line nobody reads, and the field would keep its
+	// old value.
 	line := regexp.MustCompile(`(?m)^([ \t]*)` + regexp.QuoteMeta(key) + `[ \t]*:[^\r\n]*`)
 	fm := d.FM
-	if at := line.FindStringSubmatchIndex(fm); at != nil {
+	if all := line.FindAllStringSubmatchIndex(fm, -1); all != nil {
+		at := all[len(all)-1]
 		indent := fm[at[2]:at[3]]
 		fm = fm[:at[0]] + indent + rendered + fm[at[1]:]
 	} else if strings.HasSuffix(fm, "\r") {

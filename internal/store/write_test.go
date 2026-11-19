@@ -97,6 +97,75 @@ func TestWriteMemoryRefusesWhatTheContractForbids(t *testing.T) {
 	}
 }
 
+// A field is one `key: value` line of the header. A line break in it ends the
+// header or adds keys to it, and a comma or a bracket in a list item splits the
+// list or closes it, so each is refused — before the lock, which the test holds
+// throughout: a check made under it would time out instead of answering.
+func TestAFieldThatWouldNotReadBackIsRefused(t *testing.T) {
+	s := ready(t)
+	memoryWith := func(edit func(*MemoryInput)) MemoryInput {
+		in := MemoryInput{ID: "a-fact", Projects: []string{"a-project"}, Type: "decision", Body: "A fact."}
+		edit(&in)
+		return in
+	}
+	memories := []struct {
+		name string
+		in   MemoryInput
+		says string
+	}{
+		{"an author that adds a key", memoryWith(func(in *MemoryInput) { in.Author = "bot\nprojects: [nope]" }), "line break"},
+		{"an author with a carriage return", memoryWith(func(in *MemoryInput) { in.Author = "bot\rx" }), "line break"},
+		{"a tag with a comma", memoryWith(func(in *MemoryInput) { in.Tags = []string{"postgres, v15"} }), "comma"},
+		{"a tag with a bracket", memoryWith(func(in *MemoryInput) { in.Tags = []string{"a]"} }), "bracket"},
+		{"a service with a line break", memoryWith(func(in *MemoryInput) { in.Services = []string{"api\n---"} }), "line break"},
+		{"a service with a bracket", memoryWith(func(in *MemoryInput) { in.Services = []string{"[api"} }), "bracket"},
+	}
+	projects := []struct {
+		name string
+		in   ProjectInput
+		says string
+	}{
+		{"a name that closes the header", ProjectInput{Slug: "shop", Name: "Shop\n---"}, "line break"},
+		{"a service with a comma", ProjectInput{Slug: "shop", Name: "Shop", Services: []string{"api,web"}}, "comma"},
+	}
+
+	release, err := s.locker.Acquire(t.Context(), s.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+
+	check := func(t *testing.T, err error, says string) {
+		t.Helper()
+		if !IsRefusal(err) {
+			t.Fatalf("got %v, want a refusal", err)
+		}
+		if !strings.Contains(err.Error(), says) {
+			t.Errorf("the message is %q, want it to mention %q", err, says)
+		}
+	}
+	for _, c := range memories {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := s.WriteMemory(ctx, c.in)
+			check(t, err, c.says)
+			if _, statErr := os.Stat(memory.MemoryPath(s.Dir, c.in.ID)); !os.IsNotExist(statErr) {
+				t.Error("the memory was written")
+			}
+		})
+	}
+	for _, c := range projects {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := s.UpsertProject(ctx, c.in)
+			check(t, err, c.says)
+			if _, statErr := os.Stat(memory.ProjectDir(s.Dir, c.in.Slug)); !os.IsNotExist(statErr) {
+				t.Error("the project was written")
+			}
+		})
+	}
+}
+
 func TestOverwritingMustBeAskedForAndKeepsWhatItDoesNotTouch(t *testing.T) {
 	s := ready(t)
 	path := memory.MemoryPath(s.Dir, "note")
@@ -361,6 +430,33 @@ func TestUpsertProject(t *testing.T) {
 			t.Errorf("an invalid status gave %v", err)
 		}
 	})
+}
+
+// A pending list with no INDEX.md beside it — left by a merge, or written by
+// hand — is somebody's work. Creating the project around it used to replace it
+// with the empty heading a new project starts with.
+func TestCreatingAProjectKeepsAPendingListAlreadyThere(t *testing.T) {
+	isolate(t, true)
+	s := newStore(t, Options{})
+	pending := memory.PendingPath(s.Dir, "orphan")
+	if err := os.MkdirAll(filepath.Dir(pending), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const mine = "## Next\n\n- [ ] keep me\n"
+	if err := os.WriteFile(pending, []byte(mine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.UpsertProject(t.Context(), ProjectInput{Slug: "orphan", Name: "Orphan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Created {
+		t.Fatal("the project was not created")
+	}
+	if on := read(t, pending); on != mine {
+		t.Errorf("pending.md is %q, want what was already there", on)
+	}
 }
 
 func TestCommit(t *testing.T) {

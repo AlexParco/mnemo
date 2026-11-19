@@ -61,6 +61,15 @@ func (s *Store) WriteMemory(ctx context.Context, in MemoryInput) (MemoryResult, 
 	if in.Supersedes != "" && in.Supersedes == in.ID {
 		return MemoryResult{}, refuse("A memory cannot supersede itself.")
 	}
+	if err := refuseBadValue("author", in.Author); err != nil {
+		return MemoryResult{}, err
+	}
+	if err := refuseBadItems("services", in.Services); err != nil {
+		return MemoryResult{}, err
+	}
+	if err := refuseBadItems("tags", in.Tags); err != nil {
+		return MemoryResult{}, err
+	}
 	if err := refuseSecrets("memories/"+in.ID+".md", in.Body); err != nil {
 		return MemoryResult{}, err
 	}
@@ -122,6 +131,33 @@ func (s *Store) WriteMemory(ctx context.Context, in MemoryInput) (MemoryResult, 
 		return nil
 	})
 	return result, err
+}
+
+// refuseBadValue refuses a value that would not read back as itself. Each one
+// is written as one line of the header, so a line break would end it there and
+// what follows would be read as more header: `---` closes the header, and
+// `projects: [x]` retags the memory past the check that the project exists.
+func refuseBadValue(key, value string) error {
+	if strings.ContainsAny(value, "\r\n") {
+		return refuse("`%s` cannot contain a line break: it is written as one line of the file's header, and "+
+			"what follows the break would be read as more header. Nothing was written.", key)
+	}
+	return nil
+}
+
+// refuseBadItems does the same for the items of a list, where a comma also
+// splits an item in two and a bracket closes the list.
+func refuseBadItems(key string, values []string) error {
+	for _, value := range values {
+		if err := refuseBadValue(key, value); err != nil {
+			return err
+		}
+		if strings.ContainsAny(value, ",[]") {
+			return refuse("'%s' cannot be one item of `%s`: inside a list a comma splits an item in two and a "+
+				"bracket closes the list. Send each value as an item of its own. Nothing was written.", value, key)
+		}
+	}
+	return nil
 }
 
 // newMemory is the exact shape the data contract gives.
@@ -343,6 +379,12 @@ func (s *Store) UpsertProject(ctx context.Context, in ProjectInput) (ProjectResu
 	if in.Status != "" && !slices.Contains(ProjectStatuses, in.Status) {
 		return ProjectResult{}, refuse("'%s' is not a project status. Use one of: %s.", in.Status, strings.Join(ProjectStatuses, ", "))
 	}
+	if err := refuseBadValue("name", in.Name); err != nil {
+		return ProjectResult{}, err
+	}
+	if err := refuseBadItems("services", in.Services); err != nil {
+		return ProjectResult{}, err
+	}
 	if in.Description != nil {
 		if err := refuseSecrets("projects/"+in.Slug+"/INDEX.md", *in.Description); err != nil {
 			return ProjectResult{}, err
@@ -390,7 +432,13 @@ func (s *Store) UpsertProject(ctx context.Context, in ProjectInput) (ProjectResu
 			if err := writeFile(path, "---\n"+strings.Join(fm, "\n")+"\n---\n\n# "+in.Name+"\n"+body); err != nil {
 				return err
 			}
-			return writeFile(memory.PendingPath(s.Dir, in.Slug), "# Pending — "+in.Name+"\n")
+			// A pending list can be there without an INDEX.md — left by a merge,
+			// or written by hand — and it is somebody's work, not a default.
+			pending := memory.PendingPath(s.Dir, in.Slug)
+			if _, err := os.Lstat(pending); !os.IsNotExist(err) {
+				return nil
+			}
+			return writeFile(pending, "# Pending — "+in.Name+"\n")
 		}
 
 		raw, err := os.ReadFile(path)

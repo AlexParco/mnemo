@@ -138,3 +138,19 @@ func TestCardCarriesOnlyTasks(t *testing.T) {
 		}
 	}
 }
+
+// The card reads the project the way every other read does: a project with an
+// empty status shows ?, as mnemo_status and the overview do, not a blank line.
+func TestTheCardHeaderIsTheProjectAsRead(t *testing.T) {
+	store := writeStore(t, map[string]string{
+		"projects/blank/INDEX.md": "---\nslug: blank\nname: Blank\nstatus:\nupdated: 2026-04-01\n---\n",
+	})
+	got, err := RenderCard(store, "blank", CardOptions{Lang: EN})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "blank — Blank\n? · updated 2026-04-01\n\nTODO  none"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

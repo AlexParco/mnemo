@@ -362,3 +362,72 @@ func TestForgetUnknownProject(t *testing.T) {
 		t.Errorf("the message does not list the real slugs: %s", err)
 	}
 }
+
+// A rename or a forget that fails halfway puts the store back as it was, so it
+// happened whole or not at all. Left as it stood, a rename had moved the project
+// with its memories still tagged with the old slug, and a forget had untagged
+// the shared memories of a project that was still there.
+func TestAFailureHalfwayPutsTheStoreBack(t *testing.T) {
+	// Each case makes one directory read-only, so the operation fails after it
+	// has already changed something somewhere else.
+	cases := []struct {
+		name     string
+		readOnly func(s *Store) string
+		apply    func(t *testing.T, s *Store) error
+	}{
+		{"rename, after the directory moved", func(s *Store) string { return memory.MemoriesDir(s.Dir) },
+			func(t *testing.T, s *Store) error {
+				plan, err := s.PlanRename(t.Context(), "orders", "purchases")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = s.ApplyRename(t.Context(), "orders", "purchases", plan.Confirm)
+				return err
+			}},
+		{"forget, after the memories changed", func(s *Store) string { return memory.ProjectDir(s.Dir, "orders") },
+			func(t *testing.T, s *Store) error {
+				plan, err := s.PlanForgetProject(t.Context(), "orders")
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = s.ApplyForgetProject(t.Context(), "orders", plan.Confirm)
+				return err
+			}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := withDecoys(t)
+			before := fingerprint(t, memory.ProjectsDir(s.Dir)) + fingerprint(t, memory.MemoriesDir(s.Dir))
+			head, _ := s.Repo().Try("rev-parse", "HEAD")
+
+			dir := c.readOnly(s)
+			if err := os.Chmod(dir, 0o555); err != nil {
+				t.Fatal(err)
+			}
+			err := c.apply(t, s)
+			if chmodErr := os.Chmod(dir, 0o755); chmodErr != nil {
+				t.Fatal(chmodErr)
+			}
+			if err == nil {
+				t.Fatal("the operation succeeded, so nothing here was tested")
+			}
+
+			after := fingerprint(t, memory.ProjectsDir(s.Dir)) + fingerprint(t, memory.MemoriesDir(s.Dir))
+			if after != before {
+				t.Errorf("the store was left half changed (%v)", err)
+			}
+			if _, statErr := os.Stat(memory.ProjectDir(s.Dir, "purchases")); !os.IsNotExist(statErr) {
+				t.Error("the renamed directory is still there")
+			}
+			if got := projectsOf(t, s, "orders-and-billing"); got != "orders,billing" {
+				t.Errorf("the shared memory is tagged %q", got)
+			}
+			if s.Repo().Status().Dirty {
+				t.Error("the tree is not clean")
+			}
+			if now, _ := s.Repo().Try("rev-parse", "HEAD"); now != head {
+				t.Error("a commit was made")
+			}
+		})
+	}
+}

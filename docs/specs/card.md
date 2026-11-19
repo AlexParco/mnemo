@@ -17,7 +17,8 @@ kept in the repository.
 
 ## Inputs
 
-- The store and a slug. A project without `INDEX.md` is an error.
+- The store and a slug. A slug that is not kebab-case, or a project without `INDEX.md`, is an
+  error.
 - The language: the tool's `lang` argument, else the resolved `lang` setting, else `en`.
 - The machine: the caller's machine label. Over a server that is the client's machine, not the
   server's, so an item bound to the laptop is not marked when the laptop loads it.
@@ -57,8 +58,11 @@ Checked items never appear. Neither do memories of any other type.
 
 ### Header
 
-- **Line 1** is the slug. When the project has a name that is neither empty nor equal to the slug,
-  it is followed by ` — ` and the name.
+- **The values are the project's**, read as [store.md](store.md#projects) reads them, so the card
+  says what every other read says: a project with no status shows `?` here as it does in
+  `mnemo_status`, where a header of its own once showed a blank.
+- **Line 1** is the slug. When the project's name differs from the slug, it is followed by ` — `
+  and the name.
 - **Line 2** is the status, translated when it is `active`, `paused` or `done` and shown as written
   otherwise, followed by ` · <updated label> <date>` when the project has one.
 - Services are not on the card. They describe the project, not the work left in it.

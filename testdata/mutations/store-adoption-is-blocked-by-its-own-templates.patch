@@ -1,0 +1,15 @@
+Breaks: the templates a bootstrap that could not reach the hub wrote are kept in the way, so adopting the hub later fails on mnemo's own files.
+Must fail: go test ./internal/store -run '^TestAHubUnreachableAtFirstIsAdoptedLater$'
+
+diff --git a/internal/store/bootstrap.go b/internal/store/bootstrap.go
+--- a/internal/store/bootstrap.go
++++ b/internal/store/bootstrap.go
+@@ -145,7 +145,7 @@
+ 	// back.
+ 	for _, file := range templateFiles {
+ 		path := filepath.Join(s.Dir, filepath.FromSlash(file.rel))
+-		if raw, err := os.ReadFile(path); err == nil && string(raw) == file.content {
++		if raw, err := os.ReadFile(path); err == nil && string(raw) == file.content && false {
+ 			if err := os.Remove(path); err != nil {
+ 				return fmt.Errorf("clearing the way for the hub's memory: %w", err)
+ 			}

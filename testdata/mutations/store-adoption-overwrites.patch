@@ -2,11 +2,10 @@ Breaks: adopting the hub forces the checkout, so memory a machine already had is
 Must fail: go test ./internal/store -run '^TestAHubNeverOverwritesAStoreThatHasContent$'
 
 diff --git a/internal/store/bootstrap.go b/internal/store/bootstrap.go
-index 134d009..87a0485 100644
 --- a/internal/store/bootstrap.go
 +++ b/internal/store/bootstrap.go
-@@ -111,7 +111,7 @@ func (s *Store) wireRemote(report *Report) error {
- 		return nil
+@@ -152,7 +152,7 @@
+ 		}
  	}
  
 -	if _, err := s.repo.Run("checkout", "-q", "-B", "main", "--track", "origin/main"); err != nil {

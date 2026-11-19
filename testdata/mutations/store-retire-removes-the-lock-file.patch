@@ -1,0 +1,14 @@
+Breaks: retiring deletes the store's lock file after releasing it, which lets two writers in at once.
+Must fail: go test ./internal/store -run '^TestRetireLeavesTheStateDirectoryAlone$'
+
+diff --git a/internal/store/retire.go b/internal/store/retire.go
+--- a/internal/store/retire.go
++++ b/internal/store/retire.go
+@@ -151,6 +151,7 @@
+ 	// The lock file stays. Deleting it let two writers in at once: one still
+ 	// waiting on the deleted file, one on the new file the next writer creates.
+ 	// It is empty, and the next store at this path takes it again.
++	os.Remove(s.locker.File(s.Dir))
+ 	return result, nil
+ }
+ 

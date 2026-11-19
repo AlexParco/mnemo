@@ -191,6 +191,34 @@ func TestKeyIsTheSameForAliasesOfOneDirectory(t *testing.T) {
 	}
 }
 
+// Below a symbolic link, the store's lock is the same file before the store
+// exists and after. It was not: the key of a missing directory was its path as
+// written, the key of an existing one its real path, so the process that created
+// the store and one that arrived a moment later held two different locks.
+func TestKeyIsTheSameBeforeAndAfterTheDirectoryExists(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symbolic links are not available here: %v", err)
+	}
+	store := filepath.Join(link, "state", "store")
+
+	before := Key(store)
+	if err := os.MkdirAll(store, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if after := Key(store); after != before {
+		t.Errorf("the key changed when the store was created: %s, then %s", before, after)
+	}
+	if direct := Key(filepath.Join(real, "state", "store")); direct != before {
+		t.Errorf("the store through the link and directly take different locks: %s and %s", before, direct)
+	}
+}
+
 func TestHold(t *testing.T) {
 	locker, store := newLocker(t)
 

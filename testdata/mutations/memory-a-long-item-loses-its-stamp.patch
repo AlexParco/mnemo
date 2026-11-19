@@ -1,0 +1,15 @@
+Breaks: a pending item is cut to the budget before its stamp is looked for, so a long item loses its machine and reads as free work everywhere.
+Must fail: go test ./internal/memory -run '^TestALongItemKeepsItsStamp$'
+
+diff --git a/internal/memory/pending.go b/internal/memory/pending.go
+--- a/internal/memory/pending.go
++++ b/internal/memory/pending.go
+@@ -148,7 +148,7 @@
+ // read as free work on every machine.
+ func itemText(text string) string {
+ 	cut := Truncate(text, MaxItemLen)
+-	if cut == strings.TrimSpace(text) {
++	if true || cut == strings.TrimSpace(text) {
+ 		return cut
+ 	}
+ 	rest, found := cutStamp(text)

@@ -1,0 +1,15 @@
+Breaks: creating a project writes a fresh pending.md over one that is already there.
+Must fail: go test ./internal/store -run '^TestCreatingAProjectKeepsAPendingListAlreadyThere$'
+
+diff --git a/internal/store/write.go b/internal/store/write.go
+--- a/internal/store/write.go
++++ b/internal/store/write.go
+@@ -435,7 +435,7 @@
+ 			// A pending list can be there without an INDEX.md — left by a merge,
+ 			// or written by hand — and it is somebody's work, not a default.
+ 			pending := memory.PendingPath(s.Dir, in.Slug)
+-			if _, err := os.Lstat(pending); !os.IsNotExist(err) {
++			if _, err := os.Lstat(pending); false && !os.IsNotExist(err) {
+ 				return nil
+ 			}
+ 			return writeFile(pending, "# Pending — "+in.Name+"\n")

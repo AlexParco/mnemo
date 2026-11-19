@@ -1,0 +1,15 @@
+Breaks: adoption is tried only when origin is first added, so a machine whose first bootstrap could not reach the hub never takes on its memory, and its first push is rejected for ever.
+Must fail: go test ./internal/store -run '^TestAHubUnreachableAtFirstIsAdoptedLater$'
+
+diff --git a/internal/store/bootstrap.go b/internal/store/bootstrap.go
+--- a/internal/store/bootstrap.go
++++ b/internal/store/bootstrap.go
+@@ -118,7 +118,7 @@
+ 	// A store with commits cannot adopt anything, so it is not worth a trip to
+ 	// the hub on every write. The one fetch it gets is when origin is added,
+ 	// which is what tells it how much of its work the hub already has.
+-	if !added && s.repo.HasCommits() {
++	if !added {
+ 		return nil
+ 	}
+ 

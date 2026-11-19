@@ -1,0 +1,15 @@
+Breaks: a rename or a forget that fails halfway leaves what it had already changed, so the store is left half renamed or half forgotten.
+Must fail: go test ./internal/store -run '^TestAFailureHalfwayPutsTheStoreBack$'
+
+diff --git a/internal/store/destructive.go b/internal/store/destructive.go
+--- a/internal/store/destructive.go
++++ b/internal/store/destructive.go
+@@ -67,7 +67,7 @@
+ // removing the untracked ones throws away nothing else. Ignored files are left
+ // alone, and both commands run in the store, which is a repository of its own.
+ func (s *Store) putBackOnError(err *error) {
+-	if *err == nil {
++	if *err == nil || true {
+ 		return
+ 	}
+ 	for _, args := range [][]string{{"reset", "-q", "--hard"}, {"clean", "-fdq"}} {

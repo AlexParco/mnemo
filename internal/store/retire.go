@@ -42,9 +42,11 @@ type RetirePlan struct {
 	Confirm string `json:"-"`
 }
 
-// AtRisk reports whether anything here exists only in this copy.
+// AtRisk reports whether anything here may exist only in this copy. A count of
+// unpushed commits nobody can take is not a count of zero: nothing here tracks a
+// branch on the hub, which is exactly what a store that never pushed looks like.
 func (p RetirePlan) AtRisk() bool {
-	return p.Dirty || p.Remote == "" && p.Memories > 0 || p.UnpushedKnown && p.Unpushed > 0
+	return p.Dirty || p.Memories > 0 && (p.Remote == "" || !p.UnpushedKnown) || p.UnpushedKnown && p.Unpushed > 0
 }
 
 // RetireOptions change what applying does.
@@ -114,10 +116,6 @@ func (s *Store) buildRetirePlan() (RetirePlan, error) {
 // ApplyRetire moves the store aside, or deletes it.
 func (s *Store) ApplyRetire(ctx context.Context, confirm string, opts RetireOptions) (RetireResult, error) {
 	var result RetireResult
-	// The lock file's name comes from the store's resolved path, so it has to be
-	// worked out while the store is still there. Afterwards the path no longer
-	// resolves and the name would come out different.
-	lockFile := s.locker.File(s.Dir)
 	err := s.hold(ctx, func() error {
 		plan, err := s.buildRetirePlan()
 		if err != nil {
@@ -150,10 +148,9 @@ func (s *Store) ApplyRetire(ctx context.Context, confirm string, opts RetireOpti
 	if err != nil {
 		return RetireResult{}, err
 	}
-
-	// The lock file is the one thing outside the store that belongs to it. The
-	// mailbox and the config belong to the machine and stay where they are.
-	os.Remove(lockFile)
+	// The lock file stays. Deleting it let two writers in at once: one still
+	// waiting on the deleted file, one on the new file the next writer creates.
+	// It is empty, and the next store at this path takes it again.
 	return result, nil
 }
 
@@ -170,6 +167,10 @@ func requireSafeToRetire(plan RetirePlan, force bool) error {
 		return refuse("This store has no hub, so %s exist only here and retiring it would be the end of them. "+
 			"Set a hub and push first, or retire it anyway with --force. Nothing was done.",
 			memoriesCount(plan.Memories))
+	case !plan.UnpushedKnown:
+		return refuse("This store has a hub, but nothing here tracks a branch on it, so mnemo could not tell how "+
+			"much has reached it — a store that was never pushed looks exactly like this, and then %s exist only "+
+			"here. Push first, or retire it anyway with --force. Nothing was done.", memoriesCount(plan.Memories))
 	default:
 		return refuse("%d commit(s) have not reached the hub, so that work exists only here. Push first, or retire "+
 			"it anyway with --force. Nothing was done.", plan.Unpushed)

@@ -2,7 +2,6 @@ package memory
 
 import (
 	"fmt"
-	"os"
 	"strings"
 )
 
@@ -65,7 +64,8 @@ var wordsFor = map[Lang]words{
 	},
 }
 
-// ProjectNotFoundError is returned when the project has no INDEX.md.
+// ProjectNotFoundError is returned when the slug names no project: it is not
+// kebab-case, or the project has no INDEX.md.
 type ProjectNotFoundError struct {
 	Slug  string
 	Store string
@@ -79,8 +79,6 @@ func (e *ProjectNotFoundError) Error() string {
 type CardOptions struct {
 	Lang    Lang
 	Machine string
-	// Memories, when set, avoids re-reading the store.
-	Memories []Memory
 }
 
 // task is one thing left to do, wherever it was written down.
@@ -95,41 +93,41 @@ type task struct {
 
 // RenderCard renders a project's card. The result has no trailing newline.
 func RenderCard(store, slug string, opts CardOptions) (string, error) {
-	indexRaw, err := os.ReadFile(IndexPath(store, slug))
-	if err != nil {
+	project, ok := ReadProject(store, slug)
+	if !ok {
 		return "", &ProjectNotFoundError{Slug: slug, Store: store}
 	}
+	return renderCard(project, LoadMemories(store), opts), nil
+}
 
+// renderCard renders the card of a project already read, so loading a project
+// reads its files once and the card says what the rest of the load says.
+func renderCard(project Project, memories []Memory, opts CardOptions) string {
 	lang := opts.Lang
 	if lang == "" {
 		lang = EN
 	}
 	w := wordsFor[lang]
 
-	pendingRaw, _ := os.ReadFile(PendingPath(store, slug)) // no pending.md is a valid state
-	memories := opts.Memories
-	if memories == nil {
-		memories = LoadMemories(store)
-	}
-
-	head := header(ParseFields(string(indexRaw)), slug, w)
-	tasks := openTasks(ParsePending(string(pendingRaw)), MemoriesForProject(memories, slug), w)
-	return head + "\n\n" + taskBlock(tasks, NormalizeMachine(opts.Machine), w), nil
+	tasks := openTasks(project.Pending, MemoriesForProject(memories, project.Slug), w)
+	return header(project, w) + "\n\n" + taskBlock(tasks, NormalizeMachine(opts.Machine), w)
 }
 
-// header is the project's name and what describes it, in two lines.
-func header(fields Fields, slug string, w words) string {
-	title := slug
-	if name := strings.TrimSpace(fields.Display("name", "")); name != "" && name != slug {
+// header is the project's name and what describes it, in two lines. The values
+// are the project's as ReadProject reads them, so a project with no status shows
+// the same ? here as everywhere else.
+func header(project Project, w words) string {
+	title := project.Slug
+	if name := strings.TrimSpace(project.Name); name != "" && name != project.Slug {
 		title += " — " + name
 	}
 
-	status := fields.Display("status", "?")
+	status := project.Status
 	if translated, ok := w.status[status]; ok {
 		status = translated
 	}
 	line := status
-	if updated := strings.TrimSpace(fields.Display("updated", "")); updated != "" {
+	if updated := strings.TrimSpace(project.Updated); updated != "" {
 		line += " · " + w.updated + " " + updated
 	}
 	return title + "\n" + Truncate(line, headerWidth)

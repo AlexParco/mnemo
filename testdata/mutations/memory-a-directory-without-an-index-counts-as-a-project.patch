@@ -1,0 +1,14 @@
+Breaks: every directory under projects/ counts as known, so a memory tagged only with one that has no INDEX.md is not counted as an orphan.
+Must fail: go test ./internal/memory -run '^TestADirectoryWithoutAnIndexDoesNotAdoptOrphans$'
+
+diff --git a/internal/memory/overview.go b/internal/memory/overview.go
+--- a/internal/memory/overview.go
++++ b/internal/memory/overview.go
+@@ -72,6 +72,7 @@
+ 
+ 	var projects []ProjectSummary
+ 	for _, slug := range ProjectSlugs(store) {
++		known[slug] = true
+ 		project, ok := ReadProject(store, slug)
+ 		if !ok {
+ 			continue // a directory without INDEX.md is not a project

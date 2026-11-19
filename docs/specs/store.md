@@ -23,10 +23,11 @@ the store lives is in [config.md](config.md).
   a project for reads, overviews or writes.
 - **The list of slugs** used in error messages is every directory under `projects/`, sorted
   by code point, with or without an `INDEX.md`.
-- **Every slug and id received from a caller is validated before it touches the filesystem.**
-  A value that is not kebab-case is reported as an unknown project or memory. Without this a
-  value carrying `/` or `..` reaches a path, so the check is what keeps a tool argument from
-  naming a file outside the store.
+- **Every slug and id received from a caller is validated before it touches the filesystem**,
+  by reads as well as writes. A value that is not kebab-case is reported as an unknown project or
+  memory. Without this a value carrying `/` or `..` reaches a path, so the check is what keeps a
+  tool argument from naming a file outside the store — over the server, a file on the server's
+  own disk — and keeps `./x` from reading project `x` under a name no memory is tagged with.
 
 ## Text rules
 
@@ -75,9 +76,12 @@ Writes that update an existing file change single fields and leave every other b
 
 - A list renders as `[a, b]`. A scalar renders as it is, without quotes.
 - With no frontmatter, `fmText` becomes `"\n" + key + ": " + value`.
-- Otherwise the first line matching `^([ \t]*)<key>[ \t]*:[ \t]*.*$` is replaced by the same
+- Otherwise the last line matching `^([ \t]*)<key>[ \t]*:[ \t]*.*$` is replaced by the same
   indentation plus `key: value`. If no line matches, `"\n" + key + ": " + value` is appended
   to `fmText`.
+- **The last, because the parser keeps the last.** A key written twice is what a merge of two
+  machines' edits can leave. Rewriting the first line changed one nobody reads: a rename moved the
+  project and left its memories tagged with the old slug.
 
 ## Memories
 
@@ -118,8 +122,11 @@ Writes that update an existing file change single fields and leave every other b
 - **Heading:** a trimmed line matching `^##\s+(.*)$`. The label is the captured text trimmed,
   and the key is the label in lower case. A heading whose key was already seen continues that
   section, and the section keeps the label it was first seen with.
-- **Item:** an untrimmed line matching `^\s*-\s*\[( |x|X)\]\s*(.+)$` inside a section. Its
-  text is truncated to 100, and it is done when the mark is `x` or `X`.
+- **Item:** an untrimmed line matching `^\s*-\s*\[( |x|X)\]\s*(.+)$` inside a section. It is
+  done when the mark is `x` or `X`. Its text is truncated to 100, without ever cutting its
+  machine stamp: a text that fits is kept as written; one that does not loses its stamp, the
+  rest is truncated, and the stamp is put back after it, separated by a space. Cutting the whole
+  line lost the stamp of a long item, which then read as free work on every machine.
 - Items before the first heading are dropped. Every other line is ignored.
 - Sections keep the order in which they first appear.
 - **Core sections:** in progress is `in progress` then `en curso`; next is `next` then
@@ -139,7 +146,7 @@ What `mnemo_list_projects` reports.
   `updated` descending in code-point order.
 - Totals: projects; memories, counting every memory file; files in `shared/`, `SCHEMA.md`
   included; and orphan memories, which have a non-empty `projects` list that names no existing
-  project.
+  project. A directory without an `INDEX.md` is not one.
 
 ## Search
 
@@ -185,8 +192,9 @@ and what it reports are in [mcp.md](mcp.md#mnemo_load_project).
 Input: `id`, `projects` with at least one slug, `type`, `body`, and optionally `services`,
 `tags`, `author`, `overwrite` and `supersedes`.
 
-1. Without the lock, it refuses an id that is not kebab-case, a type outside the six, and a
-   body that is blank after trimming.
+1. Without the lock, it refuses an id that is not kebab-case, a type outside the six, a
+   body that is blank after trimming, and a field that would not read back as itself (see
+   [Header values](#header-values)).
 2. It refuses when `projects` is empty or names a project that does not exist. The message names
    the missing slugs and the existing ones, and says to create the project with
    `mnemo_upsert_project` first, never silently.
@@ -220,6 +228,20 @@ Input: `id`, `projects` with at least one slug, `type`, `body`, and optionally `
    first, keeping file order on ties.
 7. With `supersedes: <id>`, the memory it names is not deleted. It gets `superseded_by: <new id>`
    and a new `updated`, and both files stay. The old one must exist and must not be the new one.
+
+### Header values
+
+Every value a caller gives for a frontmatter field is written as one `key: value` line, so before
+the lock is taken a write refuses:
+
+- a line break (`\r` or `\n`) in `author`, a project's `name`, or any item of `services` or
+  `tags`. What followed the break would be read as more header: `Shop\n---` closes it, and an
+  author of `bot\nprojects: [nope]` retags the memory past the check that the project exists;
+- a `,`, `[` or `]` inside an item of `services` or `tags`: a comma splits the item in two, and a
+  bracket closes the list.
+
+Slugs and ids are kebab-case, and `type` and `status` are one of a fixed set, so they need nothing
+more.
 
 ### Superseding
 
@@ -265,7 +287,8 @@ Input: `slug`, and optionally `name`, `status` (`active`, `paused` or `done`), `
   ```
 
   followed by `"\n" + description trimmed + "\n"` when the description is not empty. It writes
-  `pending.md` as `# Pending — <name>\n`.
+  `pending.md` as `# Pending — <name>\n` when there is none. One that is already there, left by a
+  merge or written by hand without an `INDEX.md`, is somebody's work and stays as it is.
 
 - **Update**, when it exists: `name`, `status` and `services` are set when given, and `updated`
   always. When `description` is present, even empty, the body becomes
@@ -303,11 +326,20 @@ would leave untracked files in the way of the checkout.
    user had left uncommitted. It also means mnemo cannot be used the way a team wiki is, with notes
    committed alongside the code and reviewed in pull requests: that is a different product with a
    different owner. See [Whose memory this is](../cli.md#whose-memory-this-is).
-3. If a hub remote is set and the store has no `origin`, add it. Then fetch from `origin`,
-   tolerating failure. If `origin/main` exists and the store has no commits, run
+3. If a hub remote is set and the store has no `origin`, add it; if `origin` points elsewhere,
+   repoint it. Then, when `origin` was just added or the store has no commits, fetch from
+   `origin`, tolerating failure. If `origin/main` exists and the store has no commits, remove
+   `.gitignore` and `shared/SCHEMA.md` where they are byte for byte what step 4 writes, and run
    `git checkout -q -B main --track origin/main`. If that checkout fails, the store keeps its
-   content and the report carries an explanation: the hub has memory, this store has local
-   content, and the two were not merged.
+   content, step 4 writes back what was removed, and the report carries an explanation: the hub
+   has memory, this store has local content, and the two were not merged.
+   - **Adoption is retried for as long as the store has no commits**, not only when `origin` is
+     added. A first bootstrap that could not reach the hub still adds `origin`, and when that was
+     the only attempt every later bootstrap found it there and stopped: the hub's memory never
+     arrived, the branch tracked nothing, and the first push was rejected — for ever. The cost is a
+     fetch on each write until the first commit.
+   - **The templates are not local content.** The bootstrap that could not reach the hub wrote
+     them, and an untouched copy would block the checkout of a hub that has its own.
 4. Write `.gitignore` and `shared/SCHEMA.md` when missing.
 
 The report lists: whether the store was created, whether the repository was initialised, the
@@ -323,7 +355,11 @@ templates written, and the committer identity or its absence. Bootstrap is idemp
   for an editor or a password. Their failure is an error carrying git's stderr.
 - Commands that are expected to fail sometimes, such as a pull that hits a conflict, return both
   output streams and a success flag instead of an error.
-- Every command runs as `git -C <store> …`.
+- Every command runs as `git -C <store> …`, and drops the inherited `GIT_DIR`, `GIT_WORK_TREE`,
+  `GIT_IMPLICIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+  `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_PREFIX`, `GIT_GRAFT_FILE`,
+  `GIT_NO_REPLACE_OBJECTS`, `GIT_REPLACE_REF_BASE` and `GIT_SHALLOW_FILE`, any of which would send
+  it to another repository.
 
 ### Status
 
@@ -335,6 +371,8 @@ templates written, and the committer identity or its absence. Bootstrap is idemp
   unknown.
 - `rebaseInProgress`: the git path `rebase-merge` or `rebase-apply` exists. The path from
   `git rev-parse --git-path` is joined to the store unless it is absolute.
+- `conflicted`: `git diff --name-only --diff-filter=U` is not empty. A store is settled when it is
+  neither rebasing nor conflicted.
 
 ## Rename and forget
 
@@ -349,6 +387,12 @@ plan and acts only if the token still matches.
 - **Git state is not part of the plan.** A push between the two calls does not invalidate it.
 - **Both need a clean worktree**, checked after bootstrap. Otherwise they refuse and say to
   commit first with `mnemo_commit`, because the operation makes its own commit.
+- **A failure while applying puts the store back**: anything that goes wrong after that check —
+  a file that cannot be written, a post-condition that does not hold, the commit itself — runs
+  `git reset -q --hard` and `git clean -fdq` in the store before the error is returned. The clean
+  tree is what makes this safe: every difference from `HEAD` is the operation's own, the lock
+  keeps every other writer out, and ignored files are left alone. A rename that failed halfway
+  used to leave the project moved and its memories tagged with the old slug.
 - A token that does not match is refused with a message saying that nothing was renamed or
   deleted, and that the plan must be run again and shown to the user.
 
@@ -424,13 +468,17 @@ forget: the token is a digest of the plan, so a store that changed since it was 
 operation.
 
 1. **Unpushed work refuses**, unless it is forced. Commits the hub has not seen, or a dirty
-   worktree, mean this copy is the only one.
+   worktree, mean this copy is the only one. So does a store with memories whose unpushed count is
+   unknown — it has a hub, and nothing tracks a branch there, which is exactly what a store that
+   never pushed looks like. Unknown was once read as nothing at risk, and `--purge` deleted the
+   only copy without `--force`. The refusal says mnemo could not tell how much reached the hub.
 2. **The store is moved** to `<store>.retired-<date>`, in the same parent directory so the rename is
    atomic and never crosses a filesystem. With `purge`, it is deleted outright instead.
 3. **A name that is taken** gets a counter: `<store>.retired-<date>.2`.
-4. **The lock file for that store is removed** from the state directory, after the lock is released.
-   Nothing else in the state directory is touched: the mailbox belongs to the machine, not to the
-   store.
+4. **The state directory is not touched**, the store's lock file included. Removing the lock file
+   let two writers in at once: one still waiting on the deleted file, one on the new file the next
+   writer creates. A leftover lock file is empty and harmless, and the next store at that path takes
+   the same one. The mailbox belongs to the machine, not to the store.
 5. **The hub is never contacted.** No push, no fetch, no delete. What is on it stays on it.
 6. **The config is left alone.** `store.remote` and the rest still point where they pointed, so the
    next save creates a fresh store and, if a hub is set, adopts what is on it.
@@ -443,9 +491,12 @@ has.
 Several agents can write to one store at once, so every write takes a lock first.
 
 - **One lock per store.** The file is `<state>/locks/<key>.lock`. The key is the store's real
-  path, or its absolute path when it does not exist yet, with every run of characters outside
-  `A-Z`, `a-z` and `0-9` replaced by `_` and leading and trailing `_` removed. The mailbox uses
-  the same rule with its own directory.
+  path, with every run of characters outside `A-Z`, `a-z` and `0-9` replaced by `_` and leading
+  and trailing `_` removed. The mailbox uses the same rule with its own directory.
+- **A store that does not exist yet has the same key it will have once it does**: the real path of
+  its nearest existing parent, with the missing part appended. Taking the path as written instead
+  meant that, below a symbolic link, the lock taken before a bootstrap and the one taken after were
+  different files, and two processes bootstrapped one store at once.
 - **Across processes** it is an operating-system file lock, taken with `gofrs/flock`. The
   operating system releases it when the process dies, so there is no stale-lock detection.
 - **Inside one process** a one-slot gate per key is taken before the file lock, so the goroutines of

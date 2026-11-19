@@ -55,14 +55,33 @@ var notNameSafe = regexp.MustCompile(`[^A-Za-z0-9]+`)
 // It resolves symbolic links first, so two names for one store — a link, a
 // relative path — share a lock instead of each taking their own.
 func Key(guarded string) string {
-	resolved, err := filepath.EvalSymlinks(guarded)
+	return strings.Trim(notNameSafe.ReplaceAllString(resolve(guarded), "_"), "_")
+}
+
+// resolve is the real path of a directory that may not exist yet: the real path
+// of the nearest parent that does, with the missing part appended.
+//
+// The directory not existing is normal before a bootstrap, and after a store is
+// retired. Taking the unresolved path then meant that, below a symbolic link, the
+// lock taken before the store existed and the one taken after were different
+// files, and two processes bootstrapped the same store at once.
+func resolve(guarded string) string {
+	dir, err := filepath.Abs(guarded)
 	if err != nil {
-		// The directory may not exist yet, which is normal before a bootstrap.
-		if resolved, err = filepath.Abs(guarded); err != nil {
-			resolved = guarded
-		}
+		return guarded
 	}
-	return strings.Trim(notNameSafe.ReplaceAllString(resolved, "_"), "_")
+	missing := ""
+	for {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, missing)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return filepath.Join(dir, missing)
+		}
+		missing = filepath.Join(filepath.Base(dir), missing)
+		dir = parent
+	}
 }
 
 // A Locker hands out the locks kept in one directory, normally <state>/locks.

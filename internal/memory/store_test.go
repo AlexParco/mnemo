@@ -1,6 +1,9 @@
 package memory
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -189,5 +192,75 @@ func TestLoadProjectContext(t *testing.T) {
 
 	if _, ok := LoadProjectContext(store, "no-such-project", EN, "fixture-box"); ok {
 		t.Error("an unknown slug must not load")
+	}
+}
+
+// writeStore lays out a store in a temporary directory, from store-relative
+// paths to contents, for the cases the fixture store must not carry.
+func writeStore(t *testing.T, files map[string]string) string {
+	t.Helper()
+	store := filepath.Join(t.TempDir(), "store")
+	for rel, content := range files {
+		path := filepath.Join(store, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return store
+}
+
+// A slug that is not kebab-case names no project, for reads as for writes. The
+// files these reach are real: `../x` is a directory beside projects/, which over
+// the server is the server's own disk, and `./x` is project x under a name no
+// memory is tagged with.
+func TestAReadNeverTakesASlugThatIsNotKebab(t *testing.T) {
+	index := "---\nslug: x\nname: X\nstatus: active\n---\n\n# X\n"
+	store := writeStore(t, map[string]string{
+		"x/INDEX.md":            index,
+		"x/pending.md":          "## Next\n\n- [ ] read from outside the projects\n",
+		"projects/x/INDEX.md":   index,
+		"projects/x/pending.md": "## Next\n\n- [ ] a task\n",
+	})
+	if _, ok := ReadProject(store, "x"); !ok {
+		t.Fatal("the project itself must read, or the cases below prove nothing")
+	}
+
+	for _, slug := range []string{"../x", "./x"} {
+		t.Run(slug, func(t *testing.T) {
+			if _, ok := ReadProject(store, slug); ok {
+				t.Errorf("ReadProject(%q) read a project", slug)
+			}
+			if ProjectExists(store, slug) {
+				t.Errorf("ProjectExists(%q) is true", slug)
+			}
+			var notFound *ProjectNotFoundError
+			if _, err := RenderCard(store, slug, CardOptions{}); !errors.As(err, &notFound) {
+				t.Errorf("RenderCard(%q) gave %v, want a ProjectNotFoundError", slug, err)
+			}
+			if _, ok := LoadProjectContext(store, slug, EN, ""); ok {
+				t.Errorf("LoadProjectContext(%q) loaded a project", slug)
+			}
+		})
+	}
+}
+
+// An orphan is a memory none of whose projects exists, and a directory without an
+// INDEX.md is not a project.
+func TestADirectoryWithoutAnIndexDoesNotAdoptOrphans(t *testing.T) {
+	store := writeStore(t, map[string]string{
+		"projects/real/INDEX.md":    "---\nslug: real\nname: Real\n---\n",
+		"projects/ghost/pending.md": "## Next\n\n- [ ] left behind\n",
+		"memories/kept.md":          "---\nid: kept\nprojects: [real]\n---\n\nA fact.\n",
+		"memories/stray.md":         "---\nid: stray\nprojects: [ghost]\n---\n\nA fact about nothing.\n",
+	})
+	o := BuildOverview(store)
+	if o.Totals.Projects != 1 {
+		t.Fatalf("projects = %d, want only the one with an INDEX.md", o.Totals.Projects)
+	}
+	if o.Totals.OrphanMemories != 1 {
+		t.Errorf("orphans = %d, want the memory tagged only with a directory that is not a project", o.Totals.OrphanMemories)
 	}
 }

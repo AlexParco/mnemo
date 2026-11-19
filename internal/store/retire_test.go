@@ -263,6 +263,48 @@ func TestRetireRefusesWhileThisIsTheOnlyCopy(t *testing.T) {
 	})
 }
 
+// A store wired to a hub that it never pushed to has nothing tracking a branch
+// there, so how much of it the hub has is unknown — and unknown was read as
+// nothing at risk, which let --purge delete the only copy without --force.
+func TestRetireRefusesWhenItCannotTellWhatReachedTheHub(t *testing.T) {
+	isolate(t, true)
+	s := newStore(t, Options{Remote: newHub(t)})
+	writeSomething(t, s)
+	if _, err := s.Commit(t.Context(), "save: never pushed"); err != nil {
+		t.Fatal(err)
+	}
+
+	plan, err := s.PlanRetire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.UnpushedKnown {
+		t.Fatalf("plan = %+v, want a store whose unpushed count is unknown", plan)
+	}
+	if !plan.AtRisk() {
+		t.Error("a store that never pushed is not at risk")
+	}
+	_, err = s.ApplyRetire(t.Context(), plan.Confirm, RetireOptions{Purge: true})
+	if !IsRefusal(err) {
+		t.Fatalf("got %v, want a refusal", err)
+	}
+	for _, want := range []string{"could not tell", "its 1 memory", "--force"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal does not say %q: %s", want, err)
+		}
+	}
+	if _, statErr := os.Stat(s.Dir); statErr != nil {
+		t.Fatal("the store was purged anyway")
+	}
+
+	if _, err := s.ApplyRetire(t.Context(), plan.Confirm, RetireOptions{Purge: true, Force: true}); err != nil {
+		t.Fatalf("forcing: %v", err)
+	}
+	if _, err := os.Stat(s.Dir); !os.IsNotExist(err) {
+		t.Error("forcing did not purge it")
+	}
+}
+
 func TestRetireNeedsTheConfirmationFromItsOwnPlan(t *testing.T) {
 	s, _ := published(t)
 	plan, err := s.PlanRetire(t.Context())
@@ -287,9 +329,10 @@ func TestRetireNeedsTheConfirmationFromItsOwnPlan(t *testing.T) {
 	}
 }
 
-// The lock file belongs to the store. Everything else in the state directory
-// belongs to the machine and has to survive.
-func TestRetireCleansItsLockAndNothingElse(t *testing.T) {
+// Retiring leaves the state directory as it was, the store's own lock file
+// included. Deleting the lock file let two writers in at once: one still waiting
+// on the deleted file, and one on the new file the next writer created.
+func TestRetireLeavesTheStateDirectoryAlone(t *testing.T) {
 	s, _ := published(t)
 	if _, err := s.PlanRetire(t.Context()); err != nil {
 		t.Fatal(err)
@@ -299,9 +342,11 @@ func TestRetireCleansItsLockAndNothingElse(t *testing.T) {
 	if err := os.WriteFile(mailbox, []byte("belongs to the machine\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(s.locker.File(s.Dir)); err != nil {
+	lockFile := s.locker.File(s.Dir)
+	if _, err := os.Stat(lockFile); err != nil {
 		t.Fatalf("the store's lock file does not exist to begin with: %v", err)
 	}
+	before := fingerprint(t, locks)
 
 	plan, err := s.PlanRetire(t.Context())
 	if err != nil {
@@ -311,11 +356,11 @@ func TestRetireCleansItsLockAndNothingElse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := os.Stat(s.locker.File(s.Dir)); !os.IsNotExist(err) {
-		t.Error("the store's lock file was left behind")
+	if _, err := os.Stat(lockFile); err != nil {
+		t.Errorf("the store's lock file was removed: %v", err)
 	}
-	if _, err := os.Stat(mailbox); err != nil {
-		t.Error("something that belongs to the machine was removed")
+	if after := fingerprint(t, locks); after != before {
+		t.Error("something in the state directory changed")
 	}
 }
 

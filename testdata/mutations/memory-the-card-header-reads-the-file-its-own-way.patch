@@ -1,0 +1,15 @@
+Breaks: the card reads the status from the frontmatter instead of the project, so a project with no status shows a blank where every other read shows ?.
+Must fail: go test ./internal/memory -run '^TestTheCardHeaderIsTheProjectAsRead$'
+
+diff --git a/internal/memory/card.go b/internal/memory/card.go
+--- a/internal/memory/card.go
++++ b/internal/memory/card.go
+@@ -122,7 +122,7 @@
+ 		title += " — " + name
+ 	}
+ 
+-	status := project.Status
++	status := project.Fields.Str("status")
+ 	if translated, ok := w.status[status]; ok {
+ 		status = translated
+ 	}

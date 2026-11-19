@@ -1,0 +1,15 @@
+Breaks: a store with a hub it never pushed to is not at risk, because an unknown unpushed count reads as zero, so --purge deletes the only copy without --force.
+Must fail: go test ./internal/store -run '^TestRetireRefusesWhenItCannotTellWhatReachedTheHub$'
+
+diff --git a/internal/store/retire.go b/internal/store/retire.go
+--- a/internal/store/retire.go
++++ b/internal/store/retire.go
+@@ -46,7 +46,7 @@
+ // unpushed commits nobody can take is not a count of zero: nothing here tracks a
+ // branch on the hub, which is exactly what a store that never pushed looks like.
+ func (p RetirePlan) AtRisk() bool {
+-	return p.Dirty || p.Memories > 0 && (p.Remote == "" || !p.UnpushedKnown) || p.UnpushedKnown && p.Unpushed > 0
++	return p.Dirty || p.Memories > 0 && p.Remote == "" || p.UnpushedKnown && p.Unpushed > 0
+ }
+ 
+ // RetireOptions change what applying does.

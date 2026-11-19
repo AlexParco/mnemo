@@ -2,17 +2,17 @@ Breaks: SetField loses the CRLF line ending of the line it rewrites and appends 
 Must fail: go test ./internal/memory -run '^TestSetFieldOnOtherShapes$'
 
 diff --git a/internal/memory/frontmatter.go b/internal/memory/frontmatter.go
-index 91b02a7..7717c38 100644
 --- a/internal/memory/frontmatter.go
 +++ b/internal/memory/frontmatter.go
-@@ -182,12 +182,12 @@ func (d Doc) SetField(key string, value Value) Doc {
- 	// The value runs to the end of the line but not over a \r, so a CRLF file
- 	// keeps its ending. No $ anchor: in multi-line mode it would need a \n right
- 	// after the value, which a \r is not.
+@@ -175,13 +175,13 @@
+ 	// read with its last value, so the last line is the one rewritten. Rewriting
+ 	// the first would change a line nobody reads, and the field would keep its
+ 	// old value.
 -	line := regexp.MustCompile(`(?m)^([ \t]*)` + regexp.QuoteMeta(key) + `[ \t]*:[^\r\n]*`)
 +	line := regexp.MustCompile(`(?m)^([ \t]*)` + regexp.QuoteMeta(key) + `[ \t]*:.*$`)
  	fm := d.FM
- 	if at := line.FindStringSubmatchIndex(fm); at != nil {
+ 	if all := line.FindAllStringSubmatchIndex(fm, -1); all != nil {
+ 		at := all[len(all)-1]
  		indent := fm[at[2]:at[3]]
  		fm = fm[:at[0]] + indent + rendered + fm[at[1]:]
 -	} else if strings.HasSuffix(fm, "\r") {

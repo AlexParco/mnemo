@@ -1,0 +1,15 @@
+Breaks: SetField rewrites the first line of a key written twice, while the parser reads the last, so the field keeps its old value.
+Must fail: go test ./internal/memory -run '^TestSetFieldRewritesTheLineTheParserReads$'
+
+diff --git a/internal/memory/frontmatter.go b/internal/memory/frontmatter.go
+--- a/internal/memory/frontmatter.go
++++ b/internal/memory/frontmatter.go
+@@ -178,7 +178,7 @@
+ 	line := regexp.MustCompile(`(?m)^([ \t]*)` + regexp.QuoteMeta(key) + `[ \t]*:[^\r\n]*`)
+ 	fm := d.FM
+ 	if all := line.FindAllStringSubmatchIndex(fm, -1); all != nil {
+-		at := all[len(all)-1]
++		at := all[0]
+ 		indent := fm[at[2]:at[3]]
+ 		fm = fm[:at[0]] + indent + rendered + fm[at[1]:]
+ 	} else if strings.HasSuffix(fm, "\r") {

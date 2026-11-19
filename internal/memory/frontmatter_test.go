@@ -107,17 +107,6 @@ func TestFieldAccessors(t *testing.T) {
 	if got := fields.Str("list"); got != "" {
 		t.Errorf("a list read as a scalar must be empty, got %q", got)
 	}
-	// The card needs the difference between absent and present-but-empty: an
-	// empty name is shown as empty, a missing one falls back to the slug.
-	if got := fields.Display("name", "fallback"); got != "" {
-		t.Errorf("a present empty value must stay empty, got %q", got)
-	}
-	if got := fields.Display("missing", "fallback"); got != "fallback" {
-		t.Errorf("a missing value must give the fallback, got %q", got)
-	}
-	if got := fields.Display("list", ""); got != "a, b" {
-		t.Errorf("a list must display joined, got %q", got)
-	}
 }
 
 func TestParseFieldsWithoutABlock(t *testing.T) {
@@ -215,15 +204,21 @@ func TestSetFieldOnOtherShapes(t *testing.T) {
 			t.Error("the appended key must parse back")
 		}
 	})
+}
 
-	t.Run("only the first match is rewritten", func(t *testing.T) {
-		raw := "---\nid: one\nid: two\n---\n"
-		got := ParseDoc(raw).SetField("id", Scalar("three")).Render()
-		want := "---\nid: three\nid: two\n---\n"
-		if got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	})
+// A key written twice — what a merge of two machines' edits leaves — is read
+// with its last value. Rewriting any other line changes nothing the parser sees:
+// a rename moved the directory and left every memory tagged with the old slug.
+func TestSetFieldRewritesTheLineTheParserReads(t *testing.T) {
+	raw := "---\nid: one\nprojects: [old]\nprojects: [shop, web]\n---\n\nBody\n"
+	got := ParseDoc(raw).SetField("projects", ListValue([]string{"store", "web"})).Render()
+	want := "---\nid: one\nprojects: [old]\nprojects: [store, web]\n---\n\nBody\n"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if read := ParseDoc(got).Fields.List("projects"); strings.Join(read, ",") != "store,web" {
+		t.Errorf("the field reads back as %q, want the value just set", read)
+	}
 }
 
 func TestValueRender(t *testing.T) {

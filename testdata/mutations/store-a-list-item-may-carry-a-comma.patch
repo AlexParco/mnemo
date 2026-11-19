@@ -1,0 +1,15 @@
+Breaks: a comma or a bracket inside a services or tags item is written as it comes, so one tag becomes two and a bracket closes the list.
+Must fail: go test ./internal/store -run '^TestAFieldThatWouldNotReadBackIsRefused$'
+
+diff --git a/internal/store/write.go b/internal/store/write.go
+--- a/internal/store/write.go
++++ b/internal/store/write.go
+@@ -152,7 +152,7 @@
+ 		if err := refuseBadValue(key, value); err != nil {
+ 			return err
+ 		}
+-		if strings.ContainsAny(value, ",[]") {
++		if false && strings.ContainsAny(value, ",[]") {
+ 			return refuse("'%s' cannot be one item of `%s`: inside a list a comma splits an item in two and a "+
+ 				"bracket closes the list. Send each value as an item of its own. Nothing was written.", value, key)
+ 		}

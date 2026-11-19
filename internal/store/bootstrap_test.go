@@ -302,6 +302,51 @@ func TestAnUnreachableHubDoesNotBlockTheStore(t *testing.T) {
 	writeSomething(t, s)
 }
 
+// A machine whose first bootstrap could not reach the hub adds origin all the
+// same. Adoption is tried again while the store has nothing of its own: when it
+// was tried only once, every later bootstrap found origin there and stopped, the
+// hub's memory never arrived, and the first push was rejected for ever.
+func TestAHubUnreachableAtFirstIsAdoptedLater(t *testing.T) {
+	isolate(t, true)
+	hub := filepath.Join(t.TempDir(), "hub.git") // not there yet: the machine is offline
+
+	late := newStore(t, Options{Remote: hub})
+	report, err := late.Ensure(t.Context())
+	if err != nil {
+		t.Fatalf("bootstrap while the hub is unreachable: %v", err)
+	}
+	if report.WiredRemote != hub || report.AdoptedHistory {
+		t.Fatalf("report = %+v, want the hub wired and nothing adopted", report)
+	}
+
+	// The hub comes back, and another machine has saved to it meanwhile.
+	if _, err := gitx.New(filepath.Dir(hub)).Run("init", "-q", "--bare", "-b", "main", hub); err != nil {
+		t.Fatalf("creating the hub: %v", err)
+	}
+	other := newStore(t, Options{Remote: hub})
+	writeSomething(t, other)
+	if _, err := other.Commit(t.Context(), "save"); err != nil {
+		t.Fatal(err)
+	}
+	if got := other.Repo().Push(""); !got.Pushed {
+		t.Fatalf("publishing from the other machine: %+v", got)
+	}
+
+	report, err = late.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.AdoptedHistory {
+		t.Fatalf("the hub's memory was not adopted once it could be reached: %+v", report)
+	}
+	if _, ok := findMemory(late.Dir, "a-fact"); !ok {
+		t.Error("the other machine's memory is not here")
+	}
+	if _, ok := late.Repo().Upstream(); !ok {
+		t.Error("the branch tracks nothing, so the next sync would still find nothing to pull")
+	}
+}
+
 func TestEnsureReportsAMissingIdentity(t *testing.T) {
 	isolate(t, false)
 	s := newStore(t, Options{})

@@ -59,9 +59,10 @@ destructive operation no agent can perform.
   copy that outlives the machine. Removing the hub's copy is done on the hub, by its owner, and the
   command says so rather than doing it.
 - **Unpushed work stops it.** With commits the hub has not seen, it refuses and says how many:
-  retiring then would destroy the only copy. `--force` goes ahead anyway.
+  retiring then would destroy the only copy. A store with a hub it never pushed to, where mnemo
+  cannot count what reached it, refuses too. `--force` goes ahead anyway.
 - **It leaves everything that is not the store**: the config file, the mailbox and the server keep
-  working. Only the lock file belonging to that store is cleaned up.
+  working. The state directory, the store's lock file included, is left alone.
 
 Removing one project, or one memory, is a different thing and stays with the agent: that is
 `mnemo_forget`, which shows what it would delete and waits for a yes.

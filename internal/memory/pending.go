@@ -76,7 +76,7 @@ func ParsePending(text string) []Section {
 		}
 		if item := itemLine.FindStringSubmatch(line); item != nil {
 			sections[current].Items = append(sections[current].Items, Item{
-				Text: Truncate(item[2], MaxItemLen),
+				Text: itemText(item[2]),
 				Done: strings.EqualFold(item[1], "x"),
 			})
 		}
@@ -120,14 +120,40 @@ func OpenItems(sections []Section, keys []string) []string {
 // Normalising means a stamp written with different capitalisation or separators
 // still names the same machine.
 func SplitStamp(text string) (string, string) {
-	at := stamp.FindStringSubmatchIndex(text)
+	rest, found := cutStamp(text)
+	if found == "" {
+		return rest, ""
+	}
+	return rest, NormalizeMachine(stamp.FindStringSubmatch(found)[1])
+}
+
+// cutStamp separates an item's text from its first [@machine] stamp, as written,
+// or returns an empty stamp when there is none.
+func cutStamp(text string) (string, string) {
+	at := stamp.FindStringIndex(text)
 	if at == nil {
 		return strings.TrimSpace(text), ""
 	}
-	machine := NormalizeMachine(text[at[2]:at[3]])
 	// Join the two sides with one space, so removing a stamp from the middle of a
 	// sentence does not run two words together.
 	left := strings.TrimRight(text[:at[0]], " \t")
 	right := strings.TrimLeft(text[at[1]:], " \t")
-	return strings.TrimSpace(left + " " + right), machine
+	return strings.TrimSpace(left + " " + right), text[at[0]:at[1]]
+}
+
+// itemText is an item's text cut to the budget, never cutting its stamp. A text
+// that fits stays as written. One that does not loses its stamp first, the rest
+// is cut, and the stamp goes back after it: cutting the whole line lost the
+// stamp of any item long enough to push it past the budget, and that item then
+// read as free work on every machine.
+func itemText(text string) string {
+	cut := Truncate(text, MaxItemLen)
+	if cut == strings.TrimSpace(text) {
+		return cut
+	}
+	rest, found := cutStamp(text)
+	if found == "" {
+		return cut
+	}
+	return Truncate(rest, MaxItemLen) + " " + found
 }

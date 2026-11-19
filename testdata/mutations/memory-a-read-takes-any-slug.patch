@@ -1,0 +1,15 @@
+Breaks: reads take a slug that is not kebab-case, so ../x reads a project outside the store and ./x reads x under another name.
+Must fail: go test ./internal/memory -run '^TestAReadNeverTakesASlugThatIsNotKebab$'
+
+diff --git a/internal/memory/project.go b/internal/memory/project.go
+--- a/internal/memory/project.go
++++ b/internal/memory/project.go
+@@ -55,7 +55,7 @@
+ // `../x` would read a file outside the store, and `./x` would read x under a
+ // name no memory is tagged with.
+ func ReadProject(store, slug string) (Project, bool) {
+-	if !IsKebab(slug) {
++	if false && !IsKebab(slug) {
+ 		return Project{}, false
+ 	}
+ 	indexRaw, err := os.ReadFile(IndexPath(store, slug))

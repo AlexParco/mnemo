@@ -1,0 +1,15 @@
+Breaks: the key of a directory that does not exist yet is its path as written, so below a symbolic link the lock taken before a bootstrap and the one taken after are different files.
+Must fail: go test ./internal/lock -run '^TestKeyIsTheSameBeforeAndAfterTheDirectoryExists$'
+
+diff --git a/internal/lock/lock.go b/internal/lock/lock.go
+--- a/internal/lock/lock.go
++++ b/internal/lock/lock.go
+@@ -74,6 +74,8 @@
+ 	for {
+ 		if real, err := filepath.EvalSymlinks(dir); err == nil {
+ 			return filepath.Join(real, missing)
++		} else if missing == "" {
++			return dir
+ 		}
+ 		parent := filepath.Dir(dir)
+ 		if parent == dir {

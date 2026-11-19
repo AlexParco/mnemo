@@ -58,6 +58,26 @@ func (s *Store) requireCleanTree() error {
 	return nil
 }
 
+// putBackOnError undoes an operation that failed halfway, so a rename or a
+// forget either happens whole or not at all: a project directory moved with its
+// memories still tagged with the old slug is a state nobody can read.
+//
+// It is called only after requireCleanTree, with the lock held, so every
+// difference from HEAD is this operation's own: resetting the tracked files and
+// removing the untracked ones throws away nothing else. Ignored files are left
+// alone, and both commands run in the store, which is a repository of its own.
+func (s *Store) putBackOnError(err *error) {
+	if *err == nil {
+		return
+	}
+	for _, args := range [][]string{{"reset", "-q", "--hard"}, {"clean", "-fdq"}} {
+		if _, undo := s.repo.Run(args...); undo != nil {
+			*err = fmt.Errorf("%w; putting the store back as it was also failed: %v", *err, undo)
+			return
+		}
+	}
+}
+
 func (s *Store) unknownProject(slug string) error {
 	existing := memory.ProjectSlugs(s.Dir)
 	if len(existing) > 0 {
@@ -127,7 +147,7 @@ func (s *Store) buildRenamePlan(from, to string) (RenamePlan, error) {
 // ApplyRename changes a project's identity across the whole store.
 func (s *Store) ApplyRename(ctx context.Context, from, to, confirm string) (RenameResult, error) {
 	var result RenameResult
-	err := s.hold(ctx, func() error {
+	err := s.hold(ctx, func() (err error) {
 		plan, err := s.buildRenamePlan(from, to)
 		if err != nil {
 			return err
@@ -141,6 +161,7 @@ func (s *Store) ApplyRename(ctx context.Context, from, to, confirm string) (Rena
 		if err := s.requireCleanTree(); err != nil {
 			return err
 		}
+		defer s.putBackOnError(&err)
 
 		updated := s.Today()
 		if err := os.Rename(memory.ProjectDir(s.Dir, from), memory.ProjectDir(s.Dir, to)); err != nil {
@@ -326,7 +347,7 @@ func (s *Store) buildForgetMemoryPlan(id string) (ForgetMemoryPlan, error) {
 // ApplyForgetProject deletes a project and the memories that belong to it alone.
 func (s *Store) ApplyForgetProject(ctx context.Context, slug, confirm string) (ForgetResult, error) {
 	var result ForgetResult
-	err := s.hold(ctx, func() error {
+	err := s.hold(ctx, func() (err error) {
 		plan, err := s.buildForgetProjectPlan(slug)
 		if err != nil {
 			return err
@@ -340,6 +361,7 @@ func (s *Store) ApplyForgetProject(ctx context.Context, slug, confirm string) (F
 		if err := s.requireCleanTree(); err != nil {
 			return err
 		}
+		defer s.putBackOnError(&err)
 
 		updated := s.Today()
 		// Untag before deleting: if anything fails halfway, the memories that must
@@ -391,7 +413,7 @@ func (s *Store) ApplyForgetProject(ctx context.Context, slug, confirm string) (F
 // ApplyForgetMemory deletes one memory.
 func (s *Store) ApplyForgetMemory(ctx context.Context, id, confirm string) (ForgetResult, error) {
 	var result ForgetResult
-	err := s.hold(ctx, func() error {
+	err := s.hold(ctx, func() (err error) {
 		plan, err := s.buildForgetMemoryPlan(id)
 		if err != nil {
 			return err
@@ -405,6 +427,7 @@ func (s *Store) ApplyForgetMemory(ctx context.Context, id, confirm string) (Forg
 		if err := s.requireCleanTree(); err != nil {
 			return err
 		}
+		defer s.putBackOnError(&err)
 
 		if err := os.Remove(memory.MemoryPath(s.Dir, id)); err != nil {
 			return fmt.Errorf("deleting %s: %w", id, err)

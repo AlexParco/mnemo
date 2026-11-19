@@ -41,14 +41,23 @@ func ProjectSlugs(store string) []string {
 }
 
 // ProjectExists reports whether a slug names a project, which is the same test
-// the card and the writes use: an INDEX.md is there.
+// the card and the writes use: the slug is kebab-case and an INDEX.md is there.
 func ProjectExists(store, slug string) bool {
+	if !IsKebab(slug) {
+		return false
+	}
 	_, err := os.Stat(IndexPath(store, slug))
 	return err == nil
 }
 
-// ReadProject reads a project, and reports false when it has no INDEX.md.
+// ReadProject reads a project, and reports false when the slug is not kebab-case
+// or the project has no INDEX.md. The slug is checked before it becomes a path:
+// `../x` would read a file outside the store, and `./x` would read x under a
+// name no memory is tagged with.
 func ReadProject(store, slug string) (Project, bool) {
+	if !IsKebab(slug) {
+		return Project{}, false
+	}
 	indexRaw, err := os.ReadFile(IndexPath(store, slug))
 	if err != nil {
 		return Project{}, false

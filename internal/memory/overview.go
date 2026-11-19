@@ -65,19 +65,18 @@ func SharedFiles(store string) []string {
 
 // BuildOverview reads every project and memory of a store and counts them.
 func BuildOverview(store string) Overview {
-	slugs := ProjectSlugs(store)
 	memories := LoadMemories(store)
+	// Known means a project, not a directory: a memory tagged only with a
+	// directory that has no INDEX.md is an orphan like any other.
 	known := map[string]bool{}
-	for _, slug := range slugs {
-		known[slug] = true
-	}
 
 	var projects []ProjectSummary
-	for _, slug := range slugs {
+	for _, slug := range ProjectSlugs(store) {
 		project, ok := ReadProject(store, slug)
 		if !ok {
 			continue // a directory without INDEX.md is not a project
 		}
+		known[slug] = true
 		tagged, shared := 0, 0
 		for _, m := range memories {
 			if slices.Contains(m.Projects, slug) {
@@ -235,12 +234,8 @@ func LoadProjectContext(store, slug string, lang Lang, machine string) (ProjectC
 		shared = append(shared, SharedFile{Name: name, Content: string(content)})
 	}
 
-	card, err := RenderCard(store, slug, CardOptions{Lang: lang, Machine: machine, Memories: all})
-	if err != nil {
-		return ProjectContext{}, false
-	}
 	return ProjectContext{
-		Card:     card,
+		Card:     renderCard(project, all, CardOptions{Lang: lang, Machine: machine}),
 		Project:  project,
 		Memories: MemoriesForProject(all, slug),
 		Shared:   shared,

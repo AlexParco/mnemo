@@ -91,26 +91,36 @@ func (s *Store) ensure() (Report, error) {
 
 // wireRemote points the store at the hub, and takes on what is already there
 // when this store has nothing of its own.
+//
+// Taking it on is tried for as long as the store has no commits, not only when
+// origin is first added. A first bootstrap that could not reach the hub still
+// adds origin, and when this was the only attempt every later one found origin
+// there and stopped: the hub's memory was never adopted, sync said the branch
+// tracked nothing yet, and the first push was rejected — for ever.
 func (s *Store) wireRemote(report *Report) error {
 	if s.remote == "" {
 		return nil
 	}
-	if current, ok := s.repo.Try("remote", "get-url", "origin"); ok {
-		if current == s.remote {
-			return nil
+	added := false
+	if current, ok := s.repo.Try("remote", "get-url", "origin"); !ok {
+		if _, err := s.repo.Run("remote", "add", "origin", s.remote); err != nil {
+			return err
 		}
+		report.WiredRemote, added = s.remote, true
+	} else if current != s.remote {
 		// The hub can be moved. Leaving origin alone meant every push kept going
 		// to the old one while the settings asserted the new, with nothing to see.
 		if _, err := s.repo.Run("remote", "set-url", "origin", s.remote); err != nil {
 			return err
 		}
 		report.WiredRemote, report.RepointedFrom = s.remote, current
+	}
+	// A store with commits cannot adopt anything, so it is not worth a trip to
+	// the hub on every write. The one fetch it gets is when origin is added,
+	// which is what tells it how much of its work the hub already has.
+	if !added && s.repo.HasCommits() {
 		return nil
 	}
-	if _, err := s.repo.Run("remote", "add", "origin", s.remote); err != nil {
-		return err
-	}
-	report.WiredRemote = s.remote
 
 	// An unreachable hub must not stop a local store from working.
 	// Bounded: a hub that accepts a connection and never answers would otherwise
@@ -128,6 +138,20 @@ func (s *Store) wireRemote(report *Report) error {
 		return nil
 	}
 
+	// The templates are not this store's content: bootstrap writes them into
+	// every store, so a first bootstrap that could not reach the hub left them
+	// here, and they would block the checkout of a hub that has its own. Only an
+	// untouched copy goes; if the checkout fails anyway, writeTemplates puts it
+	// back.
+	for _, file := range templateFiles {
+		path := filepath.Join(s.Dir, filepath.FromSlash(file.rel))
+		if raw, err := os.ReadFile(path); err == nil && string(raw) == file.content {
+			if err := os.Remove(path); err != nil {
+				return fmt.Errorf("clearing the way for the hub's memory: %w", err)
+			}
+		}
+	}
+
 	if _, err := s.repo.Run("checkout", "-q", "-B", "main", "--track", "origin/main"); err != nil {
 		// Adoption is for a store with nothing in it. This one has local files
 		// that the hub's history would overwrite, and choosing which memory
@@ -143,21 +167,22 @@ func (s *Store) wireRemote(report *Report) error {
 	return nil
 }
 
-func (s *Store) writeTemplates(report *Report) error {
-	gitignore := filepath.Join(s.Dir, ".gitignore")
-	if _, err := os.Stat(gitignore); os.IsNotExist(err) {
-		if err := writeFile(gitignore, ".DS_Store\n"); err != nil {
-			return err
-		}
-		report.WroteTemplates = append(report.WroteTemplates, ".gitignore")
-	}
+// templateFiles are what bootstrap writes when they are missing, by their path
+// in the store.
+var templateFiles = []struct{ rel, content string }{
+	{".gitignore", ".DS_Store\n"},
+	{"shared/SCHEMA.md", templates.Schema},
+}
 
-	schema := filepath.Join(memory.SharedDir(s.Dir), "SCHEMA.md")
-	if _, err := os.Stat(schema); os.IsNotExist(err) {
-		if err := writeFile(schema, templates.Schema); err != nil {
-			return err
+func (s *Store) writeTemplates(report *Report) error {
+	for _, file := range templateFiles {
+		path := filepath.Join(s.Dir, filepath.FromSlash(file.rel))
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			if err := writeFile(path, file.content); err != nil {
+				return err
+			}
+			report.WroteTemplates = append(report.WroteTemplates, file.rel)
 		}
-		report.WroteTemplates = append(report.WroteTemplates, "shared/SCHEMA.md")
 	}
 	return nil
 }
