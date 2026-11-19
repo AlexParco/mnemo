@@ -195,7 +195,7 @@ func TestScanRangeAfterAPushOnlyLooksAtWhatIsNew(t *testing.T) {
 	commit(t, repo, "the leak that is already published")
 
 	hub := New(t.TempDir())
-	if _, err := hub.Run("init", "-q", "--bare"); err != nil {
+	if _, err := hub.Run("init", "-q", "--bare", "-b", "main"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.Run("remote", "add", "origin", hub.Dir); err != nil {

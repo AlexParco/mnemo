@@ -363,7 +363,7 @@ func TestAFailedAnswerAcceptsNothingMore(t *testing.T) {
 func hub(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "hub.git")
-	if _, err := gitx.New(filepath.Dir(dir)).Run("init", "-q", "--bare", dir); err != nil {
+	if _, err := gitx.New(filepath.Dir(dir)).Run("init", "-q", "--bare", "-b", "main", dir); err != nil {
 		t.Fatalf("creating the hub: %v", err)
 	}
 	return dir

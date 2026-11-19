@@ -13,8 +13,11 @@ import (
 
 func newHub(t *testing.T) *Repo {
 	t.Helper()
+	isolate(t)
 	hub := New(t.TempDir())
-	if _, err := hub.Run("init", "-q", "--bare"); err != nil {
+	// The branch is named, as Init names it: git's default depends on the
+	// machine's config, and the tests push and clone main.
+	if _, err := hub.Run("init", "-q", "--bare", "-b", "main"); err != nil {
 		t.Fatalf("creating the hub: %v", err)
 	}
 	return hub
