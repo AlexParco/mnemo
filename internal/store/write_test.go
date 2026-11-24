@@ -48,12 +48,64 @@ func TestWriteMemoryHasTheShapeTheContractGives(t *testing.T) {
 		"tags: [auth]\n" +
 		"type: decision\n" +
 		"author: Test\n" +
-		"updated: 2026-03-04\n" +
+		"created: 2026-03-04T10:00:00Z\n" +
+		"updated: 2026-03-04T10:00:00Z\n" +
 		"---\n\n" +
 		"Access tokens rotate every 15 minutes.\n"
 	if on := read(t, got.Path); on != want {
 		t.Errorf("the file is:\n%q\nwant:\n%q", on, want)
 	}
+}
+
+// Every write is stamped to the second with the machine's offset, so the writes
+// of one day can be put in order, and so can two machines in different zones.
+// An overwrite moves updated and keeps created; a file written before stamps
+// existed is not given a created it never had.
+func TestEveryWriteIsStampedAndCreatedStays(t *testing.T) {
+	isolate(t, true)
+	lima := time.FixedZone("", -5*60*60)
+	at := time.Date(2026, 11, 24, 9, 15, 30, 0, lima)
+	s := newStore(t, Options{Now: func() time.Time { return at }})
+	if _, err := s.UpsertProject(t.Context(), ProjectInput{Slug: "a-project", Name: "A Project"}); err != nil {
+		t.Fatal(err)
+	}
+	in := MemoryInput{ID: "a-fact", Projects: []string{"a-project"}, Type: "decision", Body: "First."}
+	if _, err := s.WriteMemory(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+
+	at = at.Add(3*time.Hour + 2*time.Minute)
+	in.Body, in.Overwrite = "Corrected.", true
+	if _, err := s.WriteMemory(t.Context(), in); err != nil {
+		t.Fatal(err)
+	}
+	fields := memory.ParseDoc(read(t, memory.MemoryPath(s.Dir, "a-fact"))).Fields
+	if got := fields.Str("created"); got != "2026-11-24T09:15:30-05:00" {
+		t.Errorf("created is %q, want the moment of the first write", got)
+	}
+	if got := fields.Str("updated"); got != "2026-11-24T12:17:30-05:00" {
+		t.Errorf("updated is %q, want the moment of the last write", got)
+	}
+
+	t.Run("a memory from before stamps gets no created", func(t *testing.T) {
+		old := "---\nid: older\nprojects: [a-project]\ntype: gotcha\nauthor: Test\nupdated: 2026-01-02\n---\n\nOld.\n"
+		path := memory.MemoryPath(s.Dir, "older")
+		if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.WriteMemory(t.Context(), MemoryInput{
+			ID: "older", Projects: []string{"a-project"}, Type: "gotcha", Body: "Old, corrected.", Overwrite: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fields := memory.ParseDoc(read(t, path)).Fields
+		if got := fields.Str("created"); got != "" {
+			t.Errorf("created is %q; nobody recorded when it was first written", got)
+		}
+		if got := fields.Str("updated"); got != "2026-11-24T12:17:30-05:00" {
+			t.Errorf("updated is %q", got)
+		}
+	})
 }
 
 func TestWriteMemoryLeavesOutWhatWasNotGiven(t *testing.T) {
@@ -260,7 +312,7 @@ func TestASecretInAPendingListIsRefusedAndTheOldListStays(t *testing.T) {
 	path := memory.PendingPath(s.Dir, "a-project")
 	before := read(t, path)
 
-	_, err := s.WritePending(t.Context(), "a-project", "# Pending\n\n## Next\n- [ ] use token: "+strings.Repeat("k", 16)+"\n")
+	_, err := s.WritePending(t.Context(), "a-project", "# Pending\n\n## Next\n- [ ] use token: "+strings.Repeat("k", 16)+"\n", "")
 	if !IsRefusal(err) {
 		t.Fatalf("got %v, want a refusal", err)
 	}
@@ -292,8 +344,8 @@ func TestSupersedingKeepsBothAndPointsForward(t *testing.T) {
 	if got := old.Fields.Str("superseded_by"); got != "rotate-quarter-hourly" {
 		t.Errorf("the old memory points at %q, want the new one", got)
 	}
-	if got := old.Fields.Str("updated"); got != "2026-03-04" {
-		t.Errorf("the old memory's date is %q, want the day it was superseded", got)
+	if got := old.Fields.Str("updated"); got != "2026-03-04T10:00:00Z" {
+		t.Errorf("the old memory's stamp is %q, want the moment it was superseded", got)
 	}
 	if !strings.Contains(old.Body, "every hour") {
 		t.Error("the old memory lost its body; superseding is not deleting")
@@ -364,7 +416,7 @@ func TestWritePendingReplacesAndReportsWhatItParsed(t *testing.T) {
 	s := ready(t)
 	content := "# Pending — A Project\n\n## In progress\n- [ ] one\n- [x] done already\n\n## Blocked\n- [ ] waiting\n"
 
-	got, err := s.WritePending(t.Context(), "a-project", content)
+	got, err := s.WritePending(t.Context(), "a-project", content, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -378,8 +430,39 @@ func TestWritePendingReplacesAndReportsWhatItParsed(t *testing.T) {
 		t.Errorf("first section = %+v, want one open and one done", got.Sections[0])
 	}
 
-	if _, err := s.WritePending(t.Context(), "ghost", "# Pending\n"); !IsRefusal(err) {
+	if _, err := s.WritePending(t.Context(), "ghost", "# Pending\n", ""); !IsRefusal(err) {
 		t.Errorf("writing to a project that does not exist gave %v, want a refusal", err)
+	}
+}
+
+// A base that is not the file's version is refused and the file stays; a base
+// that is goes through. A missing file is the version of an empty one.
+func TestWritePendingRefusesAListThatChangedSinceItsBase(t *testing.T) {
+	s := ready(t)
+	path := memory.PendingPath(s.Dir, "a-project")
+	before := read(t, path)
+
+	if _, err := s.WritePending(t.Context(), "a-project", "# Pending\n\n## Next\n- [ ] mine\n",
+		memory.PendingVersion([]byte("something else"))); !IsRefusal(err) {
+		t.Fatalf("a stale base gave %v, want a refusal", err)
+	}
+	if read(t, path) != before {
+		t.Error("the refused write changed the file")
+	}
+
+	got, err := s.WritePending(t.Context(), "a-project", "# Pending\n", memory.PendingVersion([]byte(before)))
+	if err != nil {
+		t.Fatalf("the current base was refused: %v", err)
+	}
+	if got.Version != memory.PendingVersion([]byte("# Pending\n")) {
+		t.Errorf("the result's version is %s, not the version of what was written", got.Version)
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WritePending(t.Context(), "a-project", "# Pending\n", memory.PendingVersion(nil)); err != nil {
+		t.Errorf("the version of no file was refused for a missing file: %v", err)
 	}
 }
 
@@ -398,7 +481,7 @@ func TestUpsertProject(t *testing.T) {
 		t.Error("a new project was not reported as created")
 	}
 
-	want := "---\nslug: new-thing\nname: New Thing\nstatus: active\nservices: [api]\nupdated: 2026-03-04\n---\n\n# New Thing\n\nWhat it is.\n"
+	want := "---\nslug: new-thing\nname: New Thing\nstatus: active\nservices: [api]\ncreated: 2026-03-04T10:00:00Z\nupdated: 2026-03-04T10:00:00Z\n---\n\n# New Thing\n\nWhat it is.\n"
 	if on := read(t, got.Path); on != want {
 		t.Errorf("INDEX.md is:\n%q\nwant:\n%q", on, want)
 	}
@@ -538,8 +621,8 @@ func TestAReaderNeverSeesHalfAFile(t *testing.T) {
 	}
 
 	path := memory.MemoryPath(s.Dir, "big")
-	wantA := s.newMemory(first, "2026-03-04")
-	wantB := s.newMemory(second, "2026-03-04")
+	wantA := s.newMemory(first, "2026-03-04T10:00:00Z")
+	wantB := s.newMemory(second, "2026-03-04T10:00:00Z")
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -666,7 +749,7 @@ func TestStoreFilesAreNeverWrittenOutsideTheStore(t *testing.T) {
 	outside := filepath.Join(filepath.Dir(s.Dir), "outside.md")
 
 	for _, slug := range []string{"../outside", "a-project/../../outside"} {
-		if _, err := s.WritePending(t.Context(), slug, "# Pending\n"); !IsRefusal(err) {
+		if _, err := s.WritePending(t.Context(), slug, "# Pending\n", ""); !IsRefusal(err) {
 			t.Errorf("a slug that climbs out gave %v, want a refusal", err)
 		}
 	}

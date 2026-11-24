@@ -1,0 +1,15 @@
+Breaks: Writes carry the day without the time, so two writes made the same day cannot be put in order.
+Must fail: go test ./internal/store -run '^TestEveryWriteIsStampedAndCreatedStays$' -count=1
+
+diff --git a/internal/store/store.go b/internal/store/store.go
+--- a/internal/store/store.go
++++ b/internal/store/store.go
+@@ -107,7 +107,7 @@
+ // with its offset: what `created` and `updated` hold. A day alone cannot order
+ // two writes made the same day, and without the offset two machines in
+ // different zones could not be put on one timeline.
+-func (s *Store) Stamp() string { return s.now().Format(time.RFC3339) }
++func (s *Store) Stamp() string { return s.now().Format("2006-01-02") }
+ 
+ // hold runs fn with the store's lock held.
+ //

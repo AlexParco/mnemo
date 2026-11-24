@@ -100,8 +100,14 @@ func New(dir string, opts Options) *Store {
 // internal/gitx and are driven from above.
 func (s *Store) Repo() *gitx.Repo { return s.repo }
 
-// Today is the local calendar date, which is the granularity `updated` uses.
+// Today is the local calendar date, which names a retired store.
 func (s *Store) Today() string { return s.now().Format("2006-01-02") }
+
+// Stamp is the moment of a write, to the second, in the machine's local time
+// with its offset: what `created` and `updated` hold. A day alone cannot order
+// two writes made the same day, and without the offset two machines in
+// different zones could not be put on one timeline.
+func (s *Store) Stamp() string { return s.now().Format(time.RFC3339) }
 
 // hold runs fn with the store's lock held.
 //

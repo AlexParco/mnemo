@@ -324,11 +324,15 @@ func memoryTools() []Definition {
 					"card lists the unchecked items of all of them. Finish an item by writing `- [x]`, never by " +
 					"deleting it — that record is what stops the next session proposing it again. Do not prune " +
 					"`## Done`. Stamp `[@<machine>]` only on work physically bound to one machine; when unsure, " +
-					"do not stamp.",
+					"do not stamp. Send `base`: without it, a list another chat changed after you loaded it is " +
+					"overwritten and that change is lost.",
 				Annotations: destructive(),
 				InputSchema: object([]string{"slug", "content"}, schema{
 					"slug":    text("The project whose pending list this replaces."),
 					"content": text("The complete new pending.md, in markdown."),
+					"base": text("`pending_version` from the mnemo_load_project answer your content starts " +
+						"from, or from this tool's last answer. When the file changed since, nothing is written " +
+						"and you are told to load again and merge."),
 				}),
 			},
 			Handle: handleWritePending,

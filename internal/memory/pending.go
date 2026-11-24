@@ -1,6 +1,8 @@
 package memory
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"strings"
 )
@@ -156,4 +158,14 @@ func itemText(text string) string {
 		return cut
 	}
 	return Truncate(rest, MaxItemLen) + " " + found
+}
+
+// PendingVersion names one content of a pending.md: the first 16 hex digits of
+// its SHA-256. A missing file is the version of an empty one. The tool that
+// rewrites the list replaces the whole file, so a chat sends back the version it
+// started from, and a list somebody else changed in between is refused rather
+// than overwritten.
+func PendingVersion(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }

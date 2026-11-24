@@ -154,3 +154,17 @@ func TestTheCardHeaderIsTheProjectAsRead(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// A stamped project shows the day and the minute, in the time it was written.
+func TestTheCardShowsAStampToTheMinute(t *testing.T) {
+	store := writeStore(t, map[string]string{
+		"projects/shop/INDEX.md": "---\nslug: shop\nname: Shop\nstatus: active\nupdated: 2026-11-24T09:15:30-05:00\n---\n",
+	})
+	got, err := RenderCard(store, "shop", CardOptions{Lang: EN})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "shop — Shop\nactive · updated 2026-11-24 09:15\n"; !strings.HasPrefix(got, want) {
+		t.Errorf("got:\n%s\nwant it to start:\n%s", got, want)
+	}
+}

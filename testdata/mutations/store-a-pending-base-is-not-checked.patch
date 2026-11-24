@@ -1,0 +1,15 @@
+Breaks: A chat that rewrites a pending list another chat changed after it was loaded overwrites it, and the other chat's item is gone without a word.
+Must fail: go test ./internal/store -run '^TestWritePendingRefusesAListThatChangedSinceItsBase$' -count=1
+
+diff --git a/internal/store/write.go b/internal/store/write.go
+--- a/internal/store/write.go
++++ b/internal/store/write.go
+@@ -343,7 +343,7 @@
+ 			if err != nil && !os.IsNotExist(err) {
+ 				return fmt.Errorf("reading the pending list: %w", err)
+ 			}
+-			if memory.PendingVersion(current) != base {
++			if false && memory.PendingVersion(current) != base {
+ 				return refuse("pending.md for '%s' changed after you read it: another chat or a sync wrote it. "+
+ 					"Nothing was written, because sending your copy would delete that change. Call "+
+ 					"mnemo_load_project again, merge what you meant to change into the new pending_file, and send "+

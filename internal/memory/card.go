@@ -128,7 +128,7 @@ func header(project Project, w words) string {
 	}
 	line := status
 	if updated := strings.TrimSpace(project.Updated); updated != "" {
-		line += " · " + w.updated + " " + updated
+		line += " · " + w.updated + " " + ShortStamp(updated)
 	}
 	return title + "\n" + Truncate(line, headerWidth)
 }

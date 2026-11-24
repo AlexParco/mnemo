@@ -102,7 +102,7 @@ func BuildOverview(store string) Overview {
 		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
 			return ra < rb
 		}
-		return b.Updated < a.Updated
+		return Newer(a.Updated, b.Updated)
 	})
 
 	orphans := 0

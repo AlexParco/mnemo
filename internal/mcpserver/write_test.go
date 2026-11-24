@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,6 +222,63 @@ func TestWritePendingReportsWhatItParsed(t *testing.T) {
 		if !strings.Contains(got[1], want) {
 			t.Errorf("the summary does not contain %s:\n%s", want, got[1])
 		}
+	}
+}
+
+// Two chats load the same project and both rewrite its pending list. The file
+// is replaced whole, so the second write used to delete the first one's item
+// without a word. With the version each one loaded, the second is refused, the
+// first one's item stays, and loading again gives a version that is accepted.
+func TestASecondChatCannotOverwriteAPendingListItDidNotRead(t *testing.T) {
+	call := writable(t, true)
+	blocks(t, handleUpsertProject, call, Args{"slug": "shop", "name": "Shop"})
+
+	loadVersion := func() (string, string) {
+		t.Helper()
+		got := blocks(t, handleLoadProject, call, Args{"slug": "shop"})
+		_, encoded, _ := strings.Cut(got[1], "\n")
+		var body detail
+		if err := json.Unmarshal([]byte(encoded), &body); err != nil {
+			t.Fatalf("the detail is not JSON: %v", err)
+		}
+		if body.PendingVersion == "" {
+			t.Fatal("the detail carries no pending_version")
+		}
+		return body.PendingFile, body.PendingVersion
+	}
+
+	fileA, versionA := loadVersion()
+	fileB, versionB := loadVersion()
+	if versionA != versionB {
+		t.Fatalf("the same file has two versions: %s and %s", versionA, versionB)
+	}
+
+	said := blocks(t, handleWritePending, call, Args{
+		"slug": "shop", "content": fileB + "\n## Next\n\n- [ ] fix the login\n", "base": versionB,
+	})
+	if !strings.Contains(said[0], "pending_version is now ") {
+		t.Errorf("the answer does not hand back the new version: %q", said[0])
+	}
+
+	refusal := refusedBy(t, handleWritePending, call, Args{
+		"slug": "shop", "content": fileA + "\n## Next\n\n- [ ] review the tests\n", "base": versionA,
+	})
+	if !strings.Contains(refusal, "changed after you read it") || !strings.Contains(refusal, "mnemo_load_project") {
+		t.Errorf("the refusal reads:\n%s", refusal)
+	}
+	fileNow, versionNow := loadVersion()
+	if !strings.Contains(fileNow, "fix the login") || strings.Contains(fileNow, "review the tests") {
+		t.Fatalf("the list after the refusal is:\n%s", fileNow)
+	}
+	if !strings.Contains(said[0], versionNow) {
+		t.Errorf("the version handed back after the write is not the one a load gives: %q vs %s", said[0], versionNow)
+	}
+
+	blocks(t, handleWritePending, call, Args{
+		"slug": "shop", "content": fileNow + "- [ ] review the tests\n", "base": versionNow,
+	})
+	if merged, _ := loadVersion(); !strings.Contains(merged, "fix the login") || !strings.Contains(merged, "review the tests") {
+		t.Errorf("the merged list is:\n%s", merged)
 	}
 }
 

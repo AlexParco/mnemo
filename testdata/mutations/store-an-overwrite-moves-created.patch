@@ -1,0 +1,14 @@
+Breaks: An overwrite sets created to the moment of the overwrite, so the memory forgets when it was first written.
+Must fail: go test ./internal/store -run '^TestEveryWriteIsStampedAndCreatedStays$' -count=1
+
+diff --git a/internal/store/write.go b/internal/store/write.go
+--- a/internal/store/write.go
++++ b/internal/store/write.go
+@@ -196,6 +196,7 @@
+ 	if in.Author != "" {
+ 		doc = doc.SetField("author", memory.Scalar(in.Author))
+ 	}
++	doc = doc.SetField("created", memory.Scalar(updated))
+ 	doc = doc.SetField("updated", memory.Scalar(updated))
+ 	return doc.WithBody("\n\n" + strings.TrimSpace(in.Body) + "\n").Render()
+ }

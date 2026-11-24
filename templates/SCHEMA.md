@@ -10,7 +10,8 @@ services: [<optional>]          # areas/services/modules it touches (optional)
 tags: [<optional>]              # free-form tags for search (optional)
 type: decision | constraint | gotcha | bug | reference | todo
 author: <name>
-updated: <YYYY-MM-DD>
+created: <YYYY-MM-DDThh:mm:ss±hh:mm>   # first written, with the writer's offset
+updated: <YYYY-MM-DDThh:mm:ss±hh:mm>   # last written
 superseded_by: <id>             # optional: this memory was true, and <id> replaced it
 ---
 
@@ -25,8 +26,11 @@ Link related memories with [[other-id]].
   Filtering by project = "is the slug in `projects`?". The overlap comes for free.
 - **One fact per file.** If a note mixes two topics, split it. This makes re-tagging and diffing easier.
 - **Before creating, search for a duplicate** by `id`/topic. If it exists, update that file and its `updated`.
-- **`updated` is the day this file was last written**, not the day the thing it describes happened,
-  and not proof that it still holds. When a note and the code disagree, the code is what is true now
+- **`created` and `updated` are the moments this file was first and last written**, to the second
+  and with the writer's offset (`2026-11-24T09:15:30-05:00`), so the writes of a day, and of
+  machines in different zones, can be put on one timeline. mnemo stamps them; a hand edit should
+  set `updated` the same way. A file from before carries a day alone, and that is fine. They are
+  not when the thing it describes happened, and not proof that it still holds. When a note and the code disagree, the code is what is true now
   and the note is what needs updating.
 - **When a fact changes, supersede it, don't overwrite it.** Write the new memory with
   `supersedes: <old-id>`; the old file stays and gets `superseded_by: <new-id>`. Both remain
@@ -44,7 +48,8 @@ slug: <kebab-case>
 name: <readable name>
 status: active | paused | done
 services: [<areas it touches>]
-updated: <YYYY-MM-DD>
+created: <YYYY-MM-DDThh:mm:ss±hh:mm>
+updated: <YYYY-MM-DDThh:mm:ss±hh:mm>
 ---
 
 # <name>

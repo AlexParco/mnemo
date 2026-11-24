@@ -106,7 +106,7 @@ func (s *Store) WriteMemory(ctx context.Context, in MemoryInput) (MemoryResult, 
 			}
 		}
 
-		updated := s.Today()
+		updated := s.Stamp()
 		if exists {
 			if err := writeFile(path, s.updatedMemory(string(existing), in, updated)); err != nil {
 				return err
@@ -176,7 +176,7 @@ func (s *Store) newMemory(in MemoryInput, updated string) string {
 	if len(in.Tags) > 0 {
 		lines = append(lines, "tags: "+memory.ListValue(in.Tags).Render())
 	}
-	lines = append(lines, "type: "+in.Type, "author: "+author, "updated: "+updated)
+	lines = append(lines, "type: "+in.Type, "author: "+author, "created: "+updated, "updated: "+updated)
 	return "---\n" + strings.Join(lines, "\n") + "\n---\n\n" + strings.TrimSpace(in.Body) + "\n"
 }
 
@@ -291,6 +291,8 @@ type PendingResult struct {
 	Slug     string
 	Path     string
 	Sections []PendingSection
+	// Version is what the file now is, to send as the base of the next write.
+	Version string
 }
 
 // PendingSection is one heading with its counts.
@@ -305,7 +307,13 @@ type PendingSection struct {
 // It replaces the whole file, so the caller loads the project first and sends the
 // merged result. Sections stay free-form: this writes what it is given and only
 // reports back what it parsed.
-func (s *Store) WritePending(ctx context.Context, slug, content string) (PendingResult, error) {
+//
+// base is the version of the file the caller started from, as
+// memory.PendingVersion gives it. When it is not empty and the file is no longer
+// that version, nothing is written: another chat, or a sync, changed the list
+// after this caller read it, and writing the whole file would drop that change
+// without anyone seeing it.
+func (s *Store) WritePending(ctx context.Context, slug, content, base string) (PendingResult, error) {
 	if !IsKebab(slug) {
 		return PendingResult{}, refuse("'%s' is not a valid project slug.", slug)
 	}
@@ -330,11 +338,23 @@ func (s *Store) WritePending(ctx context.Context, slug, content string) (Pending
 			body += "\n"
 		}
 		path := memory.PendingPath(s.Dir, slug)
+		if base != "" {
+			current, err := os.ReadFile(path)
+			if err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("reading the pending list: %w", err)
+			}
+			if memory.PendingVersion(current) != base {
+				return refuse("pending.md for '%s' changed after you read it: another chat or a sync wrote it. "+
+					"Nothing was written, because sending your copy would delete that change. Call "+
+					"mnemo_load_project again, merge what you meant to change into the new pending_file, and send "+
+					"it with the new pending_version.", slug)
+			}
+		}
 		if err := writeFile(path, body); err != nil {
 			return err
 		}
 
-		result.Slug, result.Path = slug, path
+		result.Slug, result.Path, result.Version = slug, path, memory.PendingVersion([]byte(body))
 		for _, section := range memory.ParsePending(body) {
 			counted := PendingSection{Label: section.Label}
 			for _, item := range section.Items {
@@ -405,7 +425,7 @@ func (s *Store) UpsertProject(ctx context.Context, in ProjectInput) (ProjectResu
 		path := memory.IndexPath(s.Dir, in.Slug)
 		existing, exists := memory.ReadProject(s.Dir, in.Slug)
 		result.Slug, result.Path, result.Created = in.Slug, path, !exists
-		updated := s.Today()
+		updated := s.Stamp()
 
 		if !exists {
 			if in.Name == "" {
@@ -420,6 +440,7 @@ func (s *Store) UpsertProject(ctx context.Context, in ProjectInput) (ProjectResu
 				"name: " + in.Name,
 				"status: " + status,
 				"services: " + memory.ListValue(in.Services).Render(),
+				"created: " + updated,
 				"updated: " + updated,
 			}
 			body := ""

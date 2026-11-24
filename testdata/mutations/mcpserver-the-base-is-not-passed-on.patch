@@ -1,0 +1,15 @@
+Breaks: The tool takes base and drops it, so a second chat still overwrites the first one's pending list.
+Must fail: go test ./internal/mcpserver -run '^TestASecondChatCannotOverwriteAPendingListItDidNotRead$' -count=1
+
+diff --git a/internal/mcpserver/write.go b/internal/mcpserver/write.go
+--- a/internal/mcpserver/write.go
++++ b/internal/mcpserver/write.go
+@@ -180,7 +180,7 @@
+ 		return a.from(err)
+ 	}
+ 
+-	result, err := writable.WritePending(ctx, args.str("slug"), args.str("content"), args.str("base"))
++	result, err := writable.WritePending(ctx, args.str("slug"), args.str("content"), "")
+ 	if err != nil {
+ 		return a.from(err)
+ 	}

@@ -146,3 +146,13 @@ explained where it appears.
 40. **After an autostash collides, git's stash entry is left in place.** The store is not settled
     until the files are resolved and committed, and nothing in the stash is lost. Details in
     [specs/sync.md](specs/sync.md).
+41. **Every write carries the moment it was made, and a memory carries when it was first written.**
+    `updated` and, on a new memory or project, `created` are stamped to the second in the
+    writer's local time with its offset, so the writes of a day can be put in order and so can two
+    machines in different zones. Files written before keep their day alone; nothing is rewritten,
+    and no `created` is made up. Details in [specs/store.md](specs/store.md#memories).
+42. **A pending list is written on top of the version it was read from.** A load hands back
+    `pending_version`, and `mnemo_write_pending` refuses a list that changed since, so two chats
+    on one project cannot delete each other's items without a word. `base` is optional, so a
+    caller that does not send it writes as before. Details in
+    [specs/mcp.md](specs/mcp.md#mnemo_write_pending).

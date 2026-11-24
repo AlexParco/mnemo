@@ -1,5 +1,6 @@
 **Pending is the project's living state**, what a later session resumes from. `mnemo_write_pending` replaces the
-whole file, so load the project first and send the merged result.
+whole file, so load the project first and send the merged result, with the `pending_version` it came with as
+`base`. If it is refused because the list changed, load again and merge; never resend without `base` to get past it.
 
 Sections are free-form, and the card lists the unchecked items of every one of them: `## In progress` and `## Next`
 first, then anything else you add (`## Blocked`, `## Debt`, `## Branches`, `## Risks`), labelled with its section.

@@ -1,0 +1,14 @@
+Breaks: A loaded project carries no pending_version, so no chat has a base to send and every write overwrites.
+Must fail: go test ./internal/mcpserver -run '^TestASecondChatCannotOverwriteAPendingListItDidNotRead$' -count=1
+
+diff --git a/internal/mcpserver/read.go b/internal/mcpserver/read.go
+--- a/internal/mcpserver/read.go
++++ b/internal/mcpserver/read.go
+@@ -373,7 +373,6 @@
+ 		Shared:   []detailShared{},
+ 	}
+ 	raw, err := os.ReadFile(memory.PendingPath(storeDir, project.Slug))
+-	out.PendingVersion = memory.PendingVersion(raw)
+ 	if err == nil {
+ 		out.PendingFile = string(raw)
+ 		if len(out.PendingFile) > pendingBudget {

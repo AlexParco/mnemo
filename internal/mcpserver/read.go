@@ -264,12 +264,15 @@ const (
 )
 
 type detailProject struct {
-	Slug        string   `json:"slug"`
-	Name        string   `json:"name"`
-	Status      string   `json:"status"`
-	Services    []string `json:"services"`
-	Updated     string   `json:"updated"`
-	Description string   `json:"description"`
+	Slug     string   `json:"slug"`
+	Name     string   `json:"name"`
+	Status   string   `json:"status"`
+	Services []string `json:"services"`
+	// Created is absent for a file written before writes were stamped: a time
+	// nobody recorded is not made up.
+	Created     string `json:"created,omitempty"`
+	Updated     string `json:"updated"`
+	Description string `json:"description"`
 }
 
 type detailItem struct {
@@ -289,6 +292,7 @@ type detailMemory struct {
 	Projects []string `json:"projects"`
 	Services []string `json:"services"`
 	Tags     []string `json:"tags"`
+	Created  string   `json:"created,omitempty"`
 	Updated  string   `json:"updated"`
 	Summary  string   `json:"summary"`
 	Body     string   `json:"body,omitempty"`
@@ -311,6 +315,10 @@ type detail struct {
 	// each item at 100 characters — so an agent that rebuilt the file from them
 	// would silently delete the user's own words.
 	PendingFile string `json:"pending_file"`
+	// PendingVersion is the version of the whole file on disk, cut or not, which
+	// mnemo_write_pending takes as its base: a list another chat changed in
+	// between is refused instead of overwritten.
+	PendingVersion string `json:"pending_version"`
 	// PendingTruncated says the file above was cut and must not be sent back.
 	PendingTruncated bool            `json:"pending_truncated,omitempty"`
 	Pending          []detailSection `json:"pending"`
@@ -358,13 +366,15 @@ func buildDetail(storeDir string, loaded memory.ProjectContext) (detail, string)
 	out := detail{
 		Project: detailProject{
 			Slug: project.Slug, Name: project.Name, Status: project.Status,
-			Services: nonNil(project.Services), Updated: project.Updated, Description: project.Description,
+			Services: nonNil(project.Services), Created: project.Created, Updated: project.Updated, Description: project.Description,
 		},
 		Pending:  []detailSection{},
 		Memories: []detailMemory{},
 		Shared:   []detailShared{},
 	}
-	if raw, err := os.ReadFile(memory.PendingPath(storeDir, project.Slug)); err == nil {
+	raw, err := os.ReadFile(memory.PendingPath(storeDir, project.Slug))
+	out.PendingVersion = memory.PendingVersion(raw)
+	if err == nil {
 		out.PendingFile = string(raw)
 		if len(out.PendingFile) > pendingBudget {
 			out.PendingFile, out.PendingTruncated = out.PendingFile[:pendingBudget], true
@@ -403,7 +413,7 @@ func buildDetail(storeDir string, loaded memory.ProjectContext) (detail, string)
 	for _, m := range memory.MemoriesForProject(loaded.Memories, project.Slug) {
 		entry := detailMemory{
 			ID: m.ID, Type: m.Type, Projects: nonNil(m.Projects), Services: nonNil(m.Services),
-			Tags: nonNil(m.Tags), Updated: m.Updated, Summary: m.Summary,
+			Tags: nonNil(m.Tags), Created: m.Created, Updated: m.Updated, Summary: m.Summary,
 		}
 		if spent+len(m.Body) <= bodyBudget {
 			entry.Body = m.Body
@@ -477,6 +487,7 @@ type searchHit struct {
 	Type     string   `json:"type"`
 	Projects []string `json:"projects"`
 	Services []string `json:"services"`
+	Created  string   `json:"created,omitempty"`
 	Updated  string   `json:"updated"`
 	Summary  string   `json:"summary"`
 }
@@ -509,7 +520,7 @@ func handleSearch(ctx context.Context, call *Call, args Args) *answer {
 	for _, m := range found {
 		hits = append(hits, searchHit{
 			ID: m.ID, Type: m.Type, Projects: nonNil(m.Projects), Services: nonNil(m.Services),
-			Updated: m.Updated, Summary: m.Summary,
+			Created: m.Created, Updated: m.Updated, Summary: m.Summary,
 		})
 	}
 	a.data(hits).say("Use mnemo_read_memory for the full body of any of these.")
@@ -526,6 +537,7 @@ type memoryFields struct {
 	Projects []string `json:"projects"`
 	Services []string `json:"services"`
 	Tags     []string `json:"tags"`
+	Created  string   `json:"created,omitempty"`
 	Updated  string   `json:"updated"`
 	Author   string   `json:"author"`
 }
@@ -545,7 +557,7 @@ func handleReadMemory(ctx context.Context, call *Call, args Args) *answer {
 		}
 		return a.block(m.Raw).data(memoryFields{
 			ID: m.ID, Type: m.Type, Projects: nonNil(m.Projects), Services: nonNil(m.Services),
-			Tags: nonNil(m.Tags), Updated: m.Updated, Author: m.Author,
+			Tags: nonNil(m.Tags), Created: m.Created, Updated: m.Updated, Author: m.Author,
 		})
 	}
 	return a.refuse("No memory '%s'. Search for it with mnemo_search_memories before assuming it does not exist.", id)

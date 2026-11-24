@@ -12,6 +12,7 @@ type Project struct {
 	Name     string
 	Status   string
 	Services []string
+	Created  string
 	Updated  string
 	// Description is INDEX.md's body, trimmed.
 	Description string
@@ -80,6 +81,7 @@ func ReadProject(store, slug string) (Project, bool) {
 		Name:        str("name", slug),
 		Status:      str("status", "?"),
 		Services:    f.List("services"),
+		Created:     str("created", ""),
 		Updated:     str("updated", ""),
 		Description: strings.TrimSpace(doc.Body),
 		IndexRaw:    string(indexRaw),

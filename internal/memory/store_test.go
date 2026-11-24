@@ -117,6 +117,23 @@ func TestOverview(t *testing.T) {
 	})
 }
 
+// Two machines in different zones write offsets that do not sort as text: as
+// text, 16:00Z comes before 12:00-05:00, which is 17:00Z.
+func TestTheOverviewOrdersStampsAsMoments(t *testing.T) {
+	store := writeStore(t, map[string]string{
+		"projects/here/INDEX.md":  "---\nslug: here\nname: Here\nstatus: active\nupdated: 2026-11-24T16:00:00Z\n---\n",
+		"projects/there/INDEX.md": "---\nslug: there\nname: There\nstatus: active\nupdated: 2026-11-24T12:00:00-05:00\n---\n",
+		"projects/older/INDEX.md": "---\nslug: older\nname: Older\nstatus: active\nupdated: 2026-11-23\n---\n",
+	})
+	var order []string
+	for _, p := range BuildOverview(store).Projects {
+		order = append(order, p.Slug)
+	}
+	if got := strings.Join(order, ","); got != "there,here,older" {
+		t.Errorf("order = %q, want there,here,older", got)
+	}
+}
+
 func TestSearch(t *testing.T) {
 	store := fixtureStore
 	ids := func(opts SearchOptions) []string {

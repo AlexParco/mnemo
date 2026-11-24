@@ -2,21 +2,14 @@ Breaks: a load hands back only mnemo's parse of pending.md, so an agent told to 
 Must fail: go test ./internal/cli -run '^TestALoadCarriesThePendingFileItself$' -count=1
 
 diff --git a/internal/mcpserver/read.go b/internal/mcpserver/read.go
-index 972c7c5..50beaa9 100644
 --- a/internal/mcpserver/read.go
 +++ b/internal/mcpserver/read.go
-@@ -307,13 +307,7 @@ func buildDetail(storeDir string, loaded memory.ProjectContext) (detail, string)
- 		Memories: []detailMemory{},
- 		Shared:   []detailShared{},
+@@ -374,7 +374,7 @@
  	}
--	if raw, err := os.ReadFile(memory.PendingPath(storeDir, project.Slug)); err == nil {
--		out.PendingFile = string(raw)
--		if len(out.PendingFile) > pendingBudget {
--			out.PendingFile, out.PendingTruncated = out.PendingFile[:pendingBudget], true
--		}
--	}
--
-+	_, _ = os.Stat(storeDir)
- 	// Every unchecked item comes back, always: they are the work. Ticked ones
- 	// are capped, counting from the end of the file, which is where the recent
- 	// ones are.
+ 	raw, err := os.ReadFile(memory.PendingPath(storeDir, project.Slug))
+ 	out.PendingVersion = memory.PendingVersion(raw)
+-	if err == nil {
++	if false && err == nil {
+ 		out.PendingFile = string(raw)
+ 		if len(out.PendingFile) > pendingBudget {
+ 			out.PendingFile, out.PendingTruncated = out.PendingFile[:pendingBudget], true

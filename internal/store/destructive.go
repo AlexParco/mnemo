@@ -163,7 +163,7 @@ func (s *Store) ApplyRename(ctx context.Context, from, to, confirm string) (Rena
 		}
 		defer s.putBackOnError(&err)
 
-		updated := s.Today()
+		updated := s.Stamp()
 		if err := os.Rename(memory.ProjectDir(s.Dir, from), memory.ProjectDir(s.Dir, to)); err != nil {
 			return fmt.Errorf("moving the project: %w", err)
 		}
@@ -363,7 +363,7 @@ func (s *Store) ApplyForgetProject(ctx context.Context, slug, confirm string) (F
 		}
 		defer s.putBackOnError(&err)
 
-		updated := s.Today()
+		updated := s.Stamp()
 		// Untag before deleting: if anything fails halfway, the memories that must
 		// survive are the ones already safe.
 		for _, shared := range plan.Shared {

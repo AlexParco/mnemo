@@ -23,6 +23,7 @@ type Memory struct {
 	Projects   []string
 	Services   []string
 	Tags       []string
+	Created    string
 	Updated    string
 	Author     string
 	// Summary is the first content line of the body, truncated: what the card shows.
@@ -61,6 +62,7 @@ func ParseMemory(raw, file string) Memory {
 		Projects:   f.List("projects"),
 		Services:   f.List("services"),
 		Tags:       f.List("tags"),
+		Created:    f.Str("created"),
 		Updated:    f.Str("updated"),
 		Author:     f.Str("author"),
 		Summary:    SummaryFromBody(doc.Body),

@@ -1,0 +1,15 @@
+Breaks: The card shows the whole RFC 3339 stamp, seconds and offset included, where a person reads the day and the minute.
+Must fail: go test ./internal/memory -run '^TestTheCardShowsAStampToTheMinute$' -count=1
+
+diff --git a/internal/memory/card.go b/internal/memory/card.go
+--- a/internal/memory/card.go
++++ b/internal/memory/card.go
+@@ -128,7 +128,7 @@
+ 	}
+ 	line := status
+ 	if updated := strings.TrimSpace(project.Updated); updated != "" {
+-		line += " · " + w.updated + " " + ShortStamp(updated)
++		line += " · " + w.updated + " " + updated
+ 	}
+ 	return title + "\n" + Truncate(line, headerWidth)
+ }

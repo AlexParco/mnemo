@@ -89,11 +89,20 @@ Writes that update an existing file change single fields and leave every other b
   authoritative id; the frontmatter `id` is expected to equal it.
 - **Listing:** every name in `memories/` ending in `.md`, dotfiles included, sorted by code
   point. A file that cannot be read is skipped.
-- **Fields:** `type`, `author` and `updated` are scalars, or empty when missing or a list.
-  `projects`, `services` and `tags` are read as lists.
-- **What `updated` means:** the day the file was last written. It is not the day the thing it
-  describes happened, and it is not evidence that the fact still holds. A memory is a statement
-  someone made on a date, and reading that date as the date of a decision is inventing history.
+- **Fields:** `type`, `author`, `created` and `updated` are scalars, or empty when missing or a
+  list. `projects`, `services` and `tags` are read as lists.
+- **What `created` and `updated` mean:** the moment the file was first written, and the moment it
+  was last written. They are not when the thing it describes happened, and they are not evidence
+  that the fact still holds. A memory is a statement someone made at a moment, and reading that
+  moment as the date of a decision is inventing history.
+- **Stamps:** a write is stamped to the second, in the writing machine's local time with its
+  offset, as RFC 3339: `2026-11-24T09:15:30-05:00`. A day alone could not order two writes of one
+  day, and without the offset the writes of two machines in different zones could not be put on
+  one timeline. Files written before carry a day alone, `2026-11-24`, and stay readable: nothing
+  rewrites them, and a memory without `created` is not given one, because nobody recorded it.
+- **Ordering stamps:** they are compared as moments, never as text, because offsets do not sort as
+  text. A day alone is the start of that day in UTC. A value that is neither sorts after every
+  stamp, and two of those compare as text.
 - **What is not recorded:** where the fact came from. `author` says who wrote the file, and that is
   all. If provenance is ever added, it splits in two, because the two are confused constantly: who
   or what produced the note — a person, an agent, a tool — and what it rests on — a commit, a file,
@@ -113,7 +122,8 @@ Writes that update an existing file change single fields and leave every other b
 - `name`: the frontmatter `name` when it is a non-empty scalar, else the slug.
 - `status`: the frontmatter `status` when it is a non-empty scalar, else `?`.
 - `services`: read as a list.
-- `updated`: the scalar, or empty. As in a memory, it is the day the file was last written.
+- `created` and `updated`: the scalars, or empty. As in a memory, they are the moments the file
+  was first and last written.
 - `description`: the body, trimmed.
 - `pending`: the parsed `pending.md`. A missing file is a valid state with no sections.
 
@@ -143,7 +153,7 @@ What `mnemo_list_projects` reports.
 - One entry per project with an `INDEX.md`: slug, name, status, services, updated, the number
   of memories tagged with it, and how many of those are tagged with more than one project.
 - Sorted by status, `active` then `paused` then `done` then anything else, and then by
-  `updated` descending in code-point order.
+  `updated` descending, compared as moments (see [Memories](#memories)).
 - Totals: projects; memories, counting every memory file; files in `shared/`, `SCHEMA.md`
   included; and orphan memories, which have a non-empty `projects` list that names no existing
   project. A directory without an `INDEX.md` is not one.
@@ -210,7 +220,8 @@ Input: `id`, `projects` with at least one slug, `type`, `body`, and optionally `
    tags: [<…>]              only when non-empty
    type: <type>
    author: <author>
-   updated: <date>
+   created: <stamp>
+   updated: <stamp>
    ---
 
    <body, trimmed>
@@ -220,8 +231,8 @@ Input: `id`, `projects` with at least one slug, `type`, `body`, and optionally `
 
 5. An existing memory is updated field by field: `id`, `projects`, then `services` and `tags`
    when they are present in the call, even as empty lists, then `type`, then `author` when
-   given, then `updated`. The body becomes `"\n\n" + body trimmed + "\n"`. Unknown keys and
-   the original author survive.
+   given, then `updated`. The body becomes `"\n\n" + body trimmed + "\n"`. Unknown keys,
+   `created` and the original author survive.
 6. For a new memory, the result lists related memories. Terms are the parts of the id that are
    at least four characters long. Each other memory scores the number of terms found in its
    lower-cased id and body. The result lists at most five with a score above zero, highest
@@ -262,8 +273,13 @@ looks.
 ### Replace a project's pending list
 
 - The project must exist.
+- With a `base`, the file on disk must still be that version, as `pending_version` gives it (see
+  [mcp.md](mcp.md#mnemo_write_pending)); otherwise nothing is written and the caller is told to
+  load again and merge. The check is made holding the store lock, so no other write can land
+  between it and the write.
 - The content is written as given, with a trailing newline added when missing.
-- The result lists each parsed section with its label and its counts of open and done items.
+- The result lists each parsed section with its label and its counts of open and done items, and
+  the version of what was written.
 
 ### Create or update a project
 
@@ -280,7 +296,8 @@ Input: `slug`, and optionally `name`, `status` (`active`, `paused` or `done`), `
   name: <name>
   status: <status, default active>
   services: [<…>]          always present, [] when none
-  updated: <date>
+  created: <stamp>
+  updated: <stamp>
   ---
 
   # <name>

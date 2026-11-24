@@ -1,0 +1,15 @@
+Breaks: Projects are ordered by their stamps as text, so a machine in another zone sorts out of order.
+Must fail: go test ./internal/memory -run '^(TestNewer|TestTheOverviewOrdersStampsAsMoments)$' -count=1
+
+diff --git a/internal/memory/stamp.go b/internal/memory/stamp.go
+--- a/internal/memory/stamp.go
++++ b/internal/memory/stamp.go
+@@ -30,7 +30,7 @@
+ 	tb, okb := StampTime(b)
+ 	switch {
+ 	case oka && okb:
+-		return ta.After(tb)
++		return ta.Format(time.RFC3339) > tb.Format(time.RFC3339)
+ 	case oka != okb:
+ 		return oka
+ 	default:

@@ -34,7 +34,9 @@ or English). These instructions are in English; your reply follows THEIR languag
    something.
 
 4. **Update pending** with `mnemo_write_pending`. It replaces the whole file, so build the new
-   version from what `mnemo_load_project` returned plus what this session changed.
+   version from `pending_file` in what `mnemo_load_project` returned plus what this session
+   changed, and send its `pending_version` as `base`. If it is refused because another chat changed
+   the list, load the project again and merge onto the new file.
 
 5. **Commit once** with `mnemo_commit`, message `save(<slug>): <short summary>`. One session, one
    commit.
@@ -64,7 +66,8 @@ product are one project with two services, not two projects. Ask the user before
 
 <!-- mnemo:rule PENDING_CRITERION -->
 **Pending is the project's living state**, what a later session resumes from. `mnemo_write_pending` replaces the
-whole file, so load the project first and send the merged result.
+whole file, so load the project first and send the merged result, with the `pending_version` it came with as
+`base`. If it is refused because the list changed, load again and merge; never resend without `base` to get past it.
 
 Sections are free-form, and the card lists the unchecked items of every one of them: `## In progress` and `## Next`
 first, then anything else you add (`## Blocked`, `## Debt`, `## Branches`, `## Risks`), labelled with its section.

@@ -180,7 +180,7 @@ func handleWritePending(ctx context.Context, call *Call, args Args) *answer {
 		return a.from(err)
 	}
 
-	result, err := writable.WritePending(ctx, args.str("slug"), args.str("content"))
+	result, err := writable.WritePending(ctx, args.str("slug"), args.str("content"), args.str("base"))
 	if err != nil {
 		return a.from(err)
 	}
@@ -191,7 +191,10 @@ func handleWritePending(ctx context.Context, call *Call, args Args) *answer {
 	}
 	// What mnemo parsed, handed back: the file was replaced wholesale, and an
 	// agent that meant to write four sections needs to see four.
-	return a.say("Rewrote pending.md for '%s'. %s", result.Slug, notCommitted).data(sections)
+	// The new version is handed back, so a chat that writes the list twice can
+	// send the second write on top of its own first one without loading again.
+	return a.say("Rewrote pending.md for '%s'. pending_version is now %s. %s",
+		result.Slug, result.Version, notCommitted).data(sections)
 }
 
 func handleCommit(ctx context.Context, call *Call, args Args) *answer {

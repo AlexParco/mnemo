@@ -1,0 +1,15 @@
+Breaks: A new memory is written without created, so the timeline has no start for it.
+Must fail: go test ./internal/store -run '^(TestWriteMemoryHasTheShapeTheContractGives|TestEveryWriteIsStampedAndCreatedStays)$' -count=1
+
+diff --git a/internal/store/write.go b/internal/store/write.go
+--- a/internal/store/write.go
++++ b/internal/store/write.go
+@@ -176,7 +176,7 @@
+ 	if len(in.Tags) > 0 {
+ 		lines = append(lines, "tags: "+memory.ListValue(in.Tags).Render())
+ 	}
+-	lines = append(lines, "type: "+in.Type, "author: "+author, "created: "+updated, "updated: "+updated)
++	lines = append(lines, "type: "+in.Type, "author: "+author, "updated: "+updated)
+ 	return "---\n" + strings.Join(lines, "\n") + "\n---\n\n" + strings.TrimSpace(in.Body) + "\n"
+ }
+ 

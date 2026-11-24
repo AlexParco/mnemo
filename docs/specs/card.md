@@ -64,7 +64,8 @@ Checked items never appear. Neither do memories of any other type.
 - **Line 1** is the slug. When the project's name differs from the slug, it is followed by ` — `
   and the name.
 - **Line 2** is the status, translated when it is `active`, `paused` or `done` and shown as written
-  otherwise, followed by ` · <updated label> <date>` when the project has one.
+  otherwise, followed by ` · <updated label> <date>` when the project has one. A stamp is shown
+  to the minute, `2026-11-24 09:15`, in the time it was written; a day alone is shown as written.
 - Services are not on the card. They describe the project, not the work left in it.
 
 ### Tasks

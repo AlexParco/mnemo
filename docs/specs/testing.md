@@ -92,6 +92,11 @@ Each list below is behaviour, not a test-per-function list.
   `projects` still matches, dotfile memories are included, and ordering is by type and then stable.
 - Summaries strip leading markers, and an empty body has no summary.
 - Overview order and counts, including orphans and projects with no memories or pending file.
+- Stamps are ordered as moments: a later time of the same day first, two zones compared by the
+  moment and not the text, a day alone after a time on that day, and a value that is no stamp
+  after every stamp. The overview puts a project stamped in another zone where its moment goes.
+- A write is stamped to the second with the machine's offset; an overwrite moves `updated` and
+  keeps `created`; a memory written before stamps existed is not given a `created`.
 - Search: case-insensitive, a spaced query matches a kebab-case id, every term must appear, filters
   compose, and the limit holds.
 - Writing a memory gives exactly the schema shape, and optional fields appear only when given. It
@@ -271,6 +276,11 @@ the command in-process would skip the part most likely to be wrong.
   and the refusal never repeats the value.
 - Replacing a pending list hands back what mnemo parsed: every section with its open and done
   counts, because the file was replaced wholesale.
+- Two chats that loaded the same pending list: the first write is accepted with the version it
+  loaded, the second is refused with the same one, the first one's item is still in the file, and
+  loading again gives a version that is accepted and keeps both. The version a write hands back is
+  the one the next load gives. In the store: a stale base changes nothing, the current one is
+  accepted, and a missing file is the version of an empty one.
 - A commit names the sha and the files, says a store with no remote lives only on this machine,
   reports a stripped `Co-Authored-By` trailer, and a second commit with nothing to do says so.
 - A connection that may read but not write refuses every write tool by saying so, rather than
@@ -560,6 +570,7 @@ Every one of these is a way to damage a file mnemo did not write.
 - A memory that is not a task never reaches the card, whatever its type.
 - A ticked item never reaches the card.
 - A stamp that differs from the machine only in case or separators is not shown as another machine's.
+- A project stamped with a time shows the day and the minute, in the time it was written.
 
 ### Git, and the secret scan
 
@@ -1073,6 +1084,10 @@ The minimum set. Each control names the behaviour it breaks.
   retire tests fail.
 - Write pending.md over one that exists; write header values unchecked, or let a list item carry a
   comma or a bracket; leave a failed rename or forget half done: each fails its store test.
+- Skip the check of a pending list's base, drop `base` in the tool, or load a project without a
+  `pending_version`: the two-chats tests fail.
+- Stamp a write with the day alone or in UTC, set `created` again on an overwrite, write a new
+  memory without it, order stamps as text, or show the raw stamp on the card: each fails its test.
 - Rewrite the first line of a repeated key, take any slug in a read, cut a pending item before
   finding its stamp, count every directory as a project for orphans, read the card's status from
   the frontmatter, or key a missing directory by its path as written: each fails its test.

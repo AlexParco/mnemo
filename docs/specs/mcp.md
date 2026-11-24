@@ -75,7 +75,7 @@ The table lists the annotations. `ro` is `readOnlyHint: true`. `idem` is `idempo
 | `mnemo_bootstrap` | none | idem |
 | `mnemo_upsert_project` | `slug`, `name?`, `status?`, `services?`, `description?` | idem |
 | `mnemo_write_memory` | `id`, `projects` (at least one), `type`, `body`, `services?`, `tags?`, `author?`, `overwrite?`, `supersedes?` | destr |
-| `mnemo_write_pending` | `slug`, `content` | destr |
+| `mnemo_write_pending` | `slug`, `content`, `base?` | destr |
 | `mnemo_commit` | `message` | add |
 | `mnemo_sync` | none | idem |
 | `mnemo_resolve_conflict` | `file`, `content` | destr |
@@ -230,9 +230,11 @@ Output:
 
 1. The card.
 2. With `detail: full` only, one block: the line `Detail (do not print unless asked):` and then JSON with
-   `project` (slug, name, status, services, updated, description), `pending` (sections with key,
-   label, and items with text and done), `memories` (id, type, projects, services, tags, updated,
-   summary, and `body` when it fits) and `shared` (name, content).
+   `project` (slug, name, status, services, created, updated, description), `pending_file`,
+   `pending_version`, `pending` (sections with key, label, and items with text and done),
+   `memories` (id, type, projects, services, tags, created, updated, summary, and `body` when it
+   fits) and `shared` (name, content). `created` is left out of a file that has none: one written
+   before writes were stamped carries no such moment, and none is made up.
 
    **The answer is bounded, and says where it stopped.** A store grows without limit and a project
    can hold hundreds of memories, so returning every body is a promise that breaks quietly on the
@@ -248,6 +250,10 @@ Output:
      headings and checkbox lines, drop prose and cut each item at 100 characters, so an agent that
      rebuilt the file from them would delete the user's own words. When the copy was cut,
      `"pending_truncated": true` and the block below says not to send it back.
+   - **`pending_version` names the whole file on disk**, cut or not: the first 16 hex digits of
+     its SHA-256, and the version of an empty file when there is none. `mnemo_write_pending` takes
+     it as `base`, so a list another chat changed after this one loaded it is refused instead of
+     overwritten.
    - **Each shared file is included up to 8 KiB**, and says `"truncated": true` when it was cut.
    - **Ticked pending items are capped** at 20, counting back from the end of the file. Every
      unchecked item always comes back: they are the work. Finished ones are never deleted from a
@@ -283,7 +289,7 @@ Output, when nothing matched: `No memories matched. Nothing is saved about this,
 answer — say so rather than filling the gap from what you recall. A narrow query can also be the
 reason: widen it, or list the projects, before concluding that the store is empty on the subject.`
 
-Otherwise: JSON of id, type, projects, services, updated and summary per memory, followed by
+Otherwise: JSON of id, type, projects, services, created, updated and summary per memory, followed by
 `Use mnemo_read_memory for the full body of any of these.` When the limit was reached, a further
 line says `Stopped at <limit> results; there may be more. Narrow the query or raise the limit.` A
 result that was cut never looks like a complete one.
@@ -300,7 +306,7 @@ Description:
 Output:
 
 1. The raw file.
-2. JSON of id, type, projects, services, tags, updated and author.
+2. JSON of id, type, projects, services, tags, created, updated and author.
 
 A missing memory is a refusal: `No memory '<id>'. Search for it with mnemo_search_memories before
 assuming it does not exist.`
@@ -393,13 +399,27 @@ Description:
 > each item at 100 characters. Sections are free-form; the resume card lists the unchecked items
 > of all of them. Finish an item by writing `- [x]`, never by deleting it — that record is what
 > stops the next session proposing it again. Do not prune `## Done`. Stamp `[@<machine>]` only on
-> work physically bound to one machine; when unsure, do not stamp.
+> work physically bound to one machine; when unsure, do not stamp. Send `base`: without it, a list
+> another chat changed after you loaded it is overwritten and that change is lost.
 
-`content`: "The complete new pending.md, in markdown."
+`content`: "The complete new pending.md, in markdown."; `base`: "`pending_version` from the
+mnemo_load_project answer your content starts from, or from this tool's last answer. When the file
+changed since, nothing is written and you are told to load again and merge."
+
+**Two chats on one project.** The file is replaced whole, so of two chats that loaded the same list,
+the one that wrote second used to delete what the first had added, and nobody was told. With
+`base`, inside the store lock, the file on disk is compared with the version the caller started
+from. When they differ, nothing is written: `pending.md for '<slug>' changed after you read it:
+another chat or a sync wrote it. Nothing was written, because sending your copy would delete that
+change. Call mnemo_load_project again, merge what you meant to change into the new pending_file, and
+send it with the new pending_version.` `base` is optional, so a caller that does not send it writes
+as before.
 
 Output:
 
-1. `Rewrote pending.md for '<slug>'. Not committed yet.`
+1. `Rewrote pending.md for '<slug>'. pending_version is now <version>. Not committed yet.` The
+   version is handed back, so a chat that writes the list twice can base the second write on its
+   own first one without loading again.
 2. JSON of label, open and done per section.
 
 ### `mnemo_commit`
