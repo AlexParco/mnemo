@@ -1644,8 +1644,11 @@ func TestRunRefusesANameAChatAlreadyHolds(t *testing.T) {
 // A tool opened from inside a chat gets its own name. Both variables are set in
 // a chat already, and appending a second copy of each left the first one —
 // the chat's — to win: glibc, Go and node all take the first. The stand-in
-// tool is env itself, which prints the environment exactly as it was given,
-// duplicates included; a shell would have tidied them away.
+// tool has to print the environment exactly as it was given, duplicates
+// included, and a shell tidies its own copy. On Linux it is a script that reads
+// what the kernel kept in /proc. Elsewhere it is env under the tool's name,
+// which Linux cannot count on: the env of uutils coreutils refuses to run under
+// any name but its own.
 func TestRunGivesTheToolItsOwnNameInsideAChat(t *testing.T) {
 	printer, err := exec.LookPath("env")
 	if err != nil || runtime.GOOS == "windows" {
@@ -1657,7 +1660,12 @@ func TestRunGivesTheToolItsOwnNameInsideAChat(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(printer, filepath.Join(bin, "codex")); err != nil {
+	if runtime.GOOS == "linux" {
+		script := "#!/bin/sh\ntr '\\0' '\\n' </proc/$$/environ\n"
+		if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink(printer, filepath.Join(bin, "codex")); err != nil {
 		t.Skipf("no symlinks here: %v", err)
 	}
 	for i, entry := range env {
